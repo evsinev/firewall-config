@@ -75,8 +75,9 @@
 -A INPUT -s 198.51.100.50 -p tcp -m tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss 1300
 
 # Enable ICMP input for all interfaces
+# ICMP errors only for known connections: a forged fragmentation-needed would clamp forwarding
 -A INPUT --protocol icmp --icmp-type echo-reply               -j ACCEPT
--A INPUT --protocol icmp --icmp-type destination-unreachable  -j ACCEPT
+-A INPUT --protocol icmp -m state --state RELATED             -j ACCEPT
 -A INPUT --protocol icmp --icmp-type echo-request             -j ACCEPT
 -A INPUT --protocol icmp --icmp-type time-exceeded            -j ACCEPT
 

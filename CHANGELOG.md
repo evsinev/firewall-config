@@ -11,6 +11,17 @@ jar and publishes it as `firewall-config-1.2.0.jar`
 
 ## [Unreleased]
 
+### Security
+
+- **ICMP errors on `INPUT` are accepted only as `RELATED`.** The generated rules used to accept every
+  `destination-unreachable` on `INPUT`. One forged "fragmentation needed" with an MTU below 552 sent
+  to a Linux router (kernel 4.16 and later) is then stored as a locked path MTU. For the next ten
+  minutes the router drops every forwarded IPv4 packet larger than 552 bytes with DF set towards the
+  chosen destination, which breaks QUIC for the hosts behind it
+  ([write-up](https://blog.jamessawyer.co.uk/2026/linux-router-forged-icmp-pmtu-forwarding/)).
+  The rule is now `-m state --state RELATED`, so genuine errors for the host's own connections still
+  arrive. `OUTPUT` and `FORWARD` are unchanged. Every generated file changes by this one line.
+
 ## [1.4.0] — 2026-07-29
 
 The SNAT hot fix is gone. Destinations that must be translated even though their address is private
