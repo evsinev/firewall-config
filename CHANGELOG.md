@@ -11,6 +11,11 @@ jar and publishes it as `firewall-config-1.2.0.jar`
 
 ## [Unreleased]
 
+## [1.4.1] — 2026-12-07
+
+A security release. Regenerate and deploy the rules on every host: each generated `iptables-save`
+file changes by one `INPUT` line.
+
 ### Security
 
 - **ICMP errors on `INPUT` are accepted only as `RELATED`.** The generated rules used to accept every
@@ -21,6 +26,8 @@ jar and publishes it as `firewall-config-1.2.0.jar`
   ([write-up](https://blog.jamessawyer.co.uk/2026/linux-router-forged-icmp-pmtu-forwarding/)).
   The rule is now `-m state --state RELATED`, so genuine errors for the host's own connections still
   arrive. `OUTPUT` and `FORWARD` are unchanged. Every generated file changes by this one line.
+- **guava 33.8.0-jre**, up from the version shipped in 1.4.0, fixes CVE-2026-102554 and
+  CVE-2026-118042. guava is bundled in the fat jar.
 
 ## [1.4.0] — 2026-07-29
 
@@ -269,6 +276,7 @@ Covers the project from its first commit in January 2013.
 - **Diagrams and switch configuration**: L1 and L2 diagrams, Mikrotik trunk configuration
   (`MainMikrotik`), CentOS network interface scripts, per-host colours and `ipmi_ip`.
 
+[1.4.1]: https://github.com/evsinev/firewall-config/releases/tag/1.4.1
 [1.4.0]: https://github.com/evsinev/firewall-config/releases/tag/1.4.0
 [1.3.0]: https://github.com/evsinev/firewall-config/releases/tag/1.3.0
 [1.2.0]: https://github.com/evsinev/firewall-config/releases/tag/1.2.0
