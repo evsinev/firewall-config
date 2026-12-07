@@ -53,7 +53,7 @@ verbatim content is what you put in
 | Blocked hosts | `blockedIpAddresses`, at the top of `INPUT`, before any accept. |
 | INPUT packets | One accept pair per (service, permitted source): the `INPUT` rule plus its stateful `OUTPUT` reply. |
 | MSS | `TCPMSS --set-mss` clamps derived from `mss:` on a source interface. |
-| ICMP | `echo-reply`, `destination-unreachable`, `echo-request`, `time-exceeded` accepted on all interfaces. |
+| ICMP | `echo-reply`, `echo-request`, `time-exceeded` accepted on all interfaces. ICMP errors such as `destination-unreachable` are accepted on `INPUT` only when conntrack marks them `RELATED` to a known connection: an unsolicited forged "fragmentation needed" with an MTU below 552 would otherwise make the kernel drop forwarded DF traffic to that destination. `OUTPUT` and `FORWARD` still accept `destination-unreachable` unconditionally, so path MTU discovery for the hosts behind keeps working. |
 | Custom INPUT rules | Verbatim. |
 | OUTPUT packets | One pair per service *elsewhere* that lists this host in its `access:`. |
 | Custom OUTPUT rules | Verbatim. |
