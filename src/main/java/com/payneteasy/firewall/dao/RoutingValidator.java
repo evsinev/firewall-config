@@ -217,7 +217,13 @@ public class RoutingValidator {
         }
         for (TInterface link : links) {
             for (THost router : routers) {
-                if (findInterfaceInNetwork(router, link) == null) {
+                List<TInterface> inNetwork = findInterfacesInNetwork(router, link);
+                if (inNetwork.size() > 1) {
+                    throw new IllegalStateException(format("Router %s has %d interfaces %s in %s, the network of %s.%s (%s)."
+                            + "\nThe session with the host must run over one interface: give every zone VLAN its own network."
+                            , router.name, inNetwork.size(), names(inNetwork), Ipv4.networkOf(link), aHost.name, link.name, link.ip));
+                }
+                if (inNetwork.isEmpty()) {
                     throw new IllegalStateException(format("Router %s has no interface in %s, the network of %s.%s (%s)."
                             + "\nEvery link of a routed host must share a network with each of its routers - that is where the BGP session runs."
                             , router.name, Ipv4.networkOf(link), aHost.name, link.name, link.ip));
@@ -231,13 +237,19 @@ public class RoutingValidator {
      * link or the service address: a /16 link must not match a router's /30 sync link inside it.
      */
     public static TInterface findInterfaceInNetwork(THost aHost, TInterface aLink) {
+        List<TInterface> found = findInterfacesInNetwork(aHost, aLink);
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    private static List<TInterface> findInterfacesInNetwork(THost aHost, TInterface aLink) {
         String network = Ipv4.networkOf(aLink);
+        List<TInterface> found = new ArrayList<>();
         for (TInterface iface : aHost.interfaces) {
             if (Networks.isIpAddress(iface.ip) && !iface.isService() && !iface.isSync() && network.equals(Ipv4.networkOf(iface))) {
-                return iface;
+                found.add(iface);
             }
         }
-        return null;
+        return found;
     }
 
     /** A service address belongs to one host only - VRRP addresses shared by a pair are not service addresses. */

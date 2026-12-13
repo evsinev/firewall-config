@@ -46,6 +46,16 @@ public class Ipv4 {
         return prefixLength(aInterface.netmask, aInterface.name);
     }
 
+    /** A dotted IPv4 address, with or without a prefix - not a DNS name, even one starting with a digit. */
+    public static boolean isAddress(String aText) {
+        try {
+            parse(aText);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     /** The prefix of "10.116.0.0/16"; a bare address is a /32. */
     public static int prefixLengthOfCidr(String aCidr) {
         int slash = aCidr.indexOf('/');

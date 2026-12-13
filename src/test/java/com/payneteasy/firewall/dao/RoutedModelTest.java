@@ -240,6 +240,13 @@ public class RoutedModelTest {
                 "Router pfw-1 has no interface in 10.117.0.0/16, the network of srv-pro-1.eth0 (10.117.20.21)");
     }
 
+    /** Two router interfaces in one network: which carries the session would be the first one listed. */
+    @Test
+    public void twoRouterInterfacesInTheLinkNetworkFail() throws Exception {
+        assertFails("hosts/internal/pfw-1.yml", "- name: eno1\n  ip:   skip", "- name: eno1\n  ip:   10.117.20.9",
+                "Router pfw-1 has 2 interfaces [eno1, eno1.220] in 10.117.20.0/24, the network of srv-pro-1.eth0 (10.117.20.21)");
+    }
+
     @Test
     public void routersWithoutSyncFail() throws Exception {
         File dir = copy();

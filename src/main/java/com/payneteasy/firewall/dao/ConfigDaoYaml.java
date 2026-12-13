@@ -15,6 +15,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.util.*;
 
+import com.payneteasy.firewall.util.Ipv4;
 import com.payneteasy.firewall.util.Networks;
 import com.payneteasy.firewall.util.Strings;
 import com.payneteasy.firewall.util.Yamls;
@@ -80,7 +81,11 @@ public class ConfigDaoYaml implements IConfigDao {
         return replacement.isFile() ? replacement : aFile;
     }
 
-    /** An overlay file without a base file would add a host only on one stand - a typo in a path, most likely. */
+    /**
+     * An overlay replaces host files and routing.yml only. protocols.yml or networks.yml in an overlay would
+     * change every rule of the stand unnoticed, and pages_history.yml is the wiki cache of the base. An
+     * overlay file without a base file would add a host only on one stand - a typo in a path, most likely.
+     */
     private void checkOverlayReplacesOnlyExistingFiles(File aDir) throws IOException {
         if(theOverlayDir == null) {
             return;
@@ -92,6 +97,10 @@ public class ConfigDaoYaml implements IConfigDao {
                     continue;
                 }
                 String relative = overlayRoot.relativize(path).toString();
+                if(!relative.startsWith("hosts" + File.separator) && !relative.equals("routing.yml")) {
+                    throw new IllegalStateException("Overlay file " + path + " is not allowed: an overlay replaces only"
+                            + " hosts/**.yml and routing.yml.");
+                }
                 if(!new File(aDir, relative).isFile()) {
                     throw new IllegalStateException("Overlay file " + path + " replaces nothing: there is no "
                             + relative + " in " + aDir.getAbsolutePath()
@@ -108,7 +117,7 @@ public class ConfigDaoYaml implements IConfigDao {
      */
     private void resolveGatewayNames(List<THost> aHosts) {
         for (THost host : aHosts) {
-            if(Strings.isEmpty(host.gw) || Character.isDigit(host.gw.charAt(0))) {
+            if(Strings.isEmpty(host.gw) || Ipv4.isAddress(host.gw)) {
                 continue;
             }
             try {

@@ -52,9 +52,24 @@ public class OverlayTest {
         assertThat(office.getHostByName("internet").gw, is("10.200.0.173"));
     }
 
-    /** Everything but the two routers and the hosts whose gw is the VIP loads identically. */
+    /**
+     * After blanking exactly the fields the office may change - the routers' WAN address, netmask, VIP and
+     * gw, and the gw of the hosts behind the VIP - both environments load into the same model. A dropped
+     * services_links, a changed VLAN or an extra customRule in the overlay fails here.
+     */
     @Test
-    public void nothingElseDiffers() throws Exception {
+    public void onlyTheWanFieldsDiffer() throws Exception {
+        ConfigDaoYaml dc = new ConfigDaoYaml(TestFixtures.bgpNetworkDir(), null);
+        ConfigDaoYaml office = new ConfigDaoYaml(TestFixtures.bgpNetworkDir(), "office");
+
+        for (THost host : dc.listHosts()) {
+            assertThat(host.name, dc.theYaml.dump(normalized(host)), is(office.theYaml.dump(normalized(office.getHostByName(host.name)))));
+        }
+    }
+
+    /** The normalization blanks only those fields: undo it and the routers differ. */
+    @Test
+    public void theNormalizationIsNeededForTheRoutersOnly() throws Exception {
         ConfigDaoYaml dc = new ConfigDaoYaml(TestFixtures.bgpNetworkDir(), null);
         ConfigDaoYaml office = new ConfigDaoYaml(TestFixtures.bgpNetworkDir(), "office");
 
@@ -65,6 +80,49 @@ public class OverlayTest {
             }
         }
         assertThat(differing, contains("internet", "partner-api", "pfw-1", "pfw-2"));
+    }
+
+    private static THost normalized(THost aHost) {
+        aHost.gw = "<gw>";
+        for (TInterface iface : aHost.interfaces) {
+            if ("eno2".equals(iface.name)) {
+                iface.ip = "<wan>";
+                iface.netmask = "<wan-mask>";
+                iface.vips.get(0).ip = "<vip>";
+            }
+        }
+        return aHost;
+    }
+
+    /** protocols.yml, networks.yml, pages_history.yml are not overlaid: they would change the stand unnoticed. */
+    @Test
+    public void anOverlayOfProtocolsIsRejected() throws Exception {
+        File dir = copy();
+        Files.copy(new File(dir, "protocols.yml").toPath(), new File(dir, "overlays/office/protocols.yml").toPath());
+
+        assertFails(dir, "is not allowed: an overlay replaces only hosts/**.yml and routing.yml");
+    }
+
+    @Test
+    public void routingYmlMayBeOverlaid() throws Exception {
+        File dir = copy();
+        File routing = new File(dir, "overlays/office/routing.yml");
+        Files.copy(new File(dir, "routing.yml").toPath(), routing.toPath());
+        TestFixtures.replaceOnce(routing, "bfd_multiplier:  3", "bfd_multiplier:  5");
+
+        assertThat(new ConfigDaoYaml(dir, "office").getRouting().bfd_multiplier, is(5));
+        assertThat(new ConfigDaoYaml(dir, null).getRouting().bfd_multiplier, is(3));
+    }
+
+    /** A name starting with a digit is still a name: the check is the IPv4 format, not the first character. */
+    @Test
+    public void aGwNameStartingWithADigitIsResolved() throws Exception {
+        File dir = copy();
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/pfw-1.yml"), "names: vip.bgp.example", "names: vip.bgp.example 1.vip.bgp.example");
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/pfw-2.yml"), "names: vip.bgp.example", "names: vip.bgp.example 1.vip.bgp.example");
+        TestFixtures.replaceOnce(new File(dir, "hosts/external/partner-api.yml"), "gw: vip.bgp.example", "gw: 1.vip.bgp.example");
+
+        assertThat(new ConfigDaoYaml(dir, null).getHostByName("partner-api").gw, is("203.0.113.4"));
     }
 
     @Test
