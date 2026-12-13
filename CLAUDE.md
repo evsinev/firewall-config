@@ -12,7 +12,7 @@ This file is a navigator; the documentation itself is under `website/src/content
 ```sh
 ./mvnw clean package                      # -> target/firewall-config.jar (assembly bound to `package`)
 java -jar target/firewall-config.jar <config-dir> <host|group-NAME> <out-dir>   # the iptables generator
-java -cp  target/firewall-config.jar com.payneteasy.firewall.MainL3Diagram …    # the other 20 entry points
+java -cp  target/firewall-config.jar com.payneteasy.firewall.MainL3Diagram …    # the other 21 entry points
 ```
 
 The fat jar is the only delivery form — nothing is published to a Maven repository, and the
@@ -20,13 +20,14 @@ The fat jar is the only delivery form — nothing is published to a Maven reposi
 
 ## Verify a change
 
-**The gate is `./mvnw clean verify`** — 210 tests plus a JaCoCo rule that fails the build below
+**The gate is `./mvnw clean verify`** — about 310 tests plus a JaCoCo rule that fails the build below
 **80% line coverage**. The measured bundle excludes the Swing editor, the Redmine clients,
 `podmancheck`, `CommandProcess` and thirteen CLI shims (~31% of the tree); the list is in
 `pom.xml`, one comment per entry. Adding a new CLI means either testing it or adding it there.
 
 The generated output is compared byte for byte against expected files in
-`src/test/resources/golden/` — iptables for 7 hosts, all 20 wiki pages, bind `zones.conf` and
+`src/test/resources/golden/` — iptables for 7 hosts of the demo and 7 of `bgp-network` (data centre and
+office overlay), all 20 wiki pages, bind `zones.conf` and
 zone records, keepalived, RouterOS and nwdiag. **After deliberately changing `PacketServiceImpl`
 or `iptables.vm`, regenerate the golden files and read that diff** — it is the review step:
 
@@ -89,7 +90,8 @@ Three stages, always in this order:
 | Package map, pipeline, design consequences | `website/src/content/docs/internals/architecture.md` |
 | Known traps and hard-coded assumptions | `website/src/content/docs/internals/limitations.md` |
 | Every YAML field | `website/src/content/docs/reference/yaml-schema.md` |
-| All 21 entry points and their arguments | `website/src/content/docs/reference/cli.md` |
+| All 22 entry points and their arguments | `website/src/content/docs/reference/cli.md` |
+| BGP-routed hosts (`routers:`, `role:`, `routing.yml`, overlays) | `website/src/content/docs/configuration/bgp-routing.md` |
 | The `url:` / `access:` / `nat:` grammar | `website/src/content/docs/configuration/services.md` |
 
 ## Conventions
@@ -138,7 +140,15 @@ Regardless of file:
 - `<prefix>` is positionally required even by commands that ignore it (`MainL3Diagram`,
   `MainExternalServices`) — pass `current`.
 - VRRP packets are computed but `iptables.vm` ignores them, so the generated rules do not permit VRRP
-  advertisements. That needs a `customRules` entry for protocol 112 to `224.0.0.18`.
+  advertisements. That needs a `customRules` entry for protocol 112 to `224.0.0.18`. The exception
+  is a router of routed (BGP) hosts: its VRRP rules are derived with the routing sessions.
+- **Routed (BGP) hosts take their own branch** — everything new happens only when some host has
+  `routers:`; a change that makes the old branch see `role`, `routers` or the routing rules breaks the
+  MSK golden files. The BGP fixture `src/test/resources/bgp-network` is anonymized (10.116/117/118,
+  RFC 5737); its `bird-reference/` is the old ansible template rendered with a fake key, re-render it
+  with `bird-reference/ansible/render.sh <ansible-spb-1>` when that template changes.
+- **`bird.mustache` switches Mustache delimiters to `<% %>`** on its first line, so the Jinja
+  `{{ key(...) }}` and `{{ ansible_managed }}` pass through for ansible to render.
 - **`VelocityBuilder` must keep `parser.allow_hyphen_in_identifiers`**: every context key in
   `iptables.vm` has a hyphen (`$input-packets`, `$custom-input-rules`). Velocity 2 otherwise renders
   the reference literally instead of throwing, so the damage shows up as a broken rule set, not a

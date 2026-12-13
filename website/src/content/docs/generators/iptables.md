@@ -148,6 +148,18 @@ state to clean up — but also no preservation of anything added by hand on the 
 | `Service … has skip address at host …` | The service's bind address resolved to a `skip` interface. |
 | `There no any additional virtual interface with ip address …` | A `vip` with no VRRP peer. |
 
+## Audit mode
+
+```sh
+java -Dfirewall.audit=true -jar firewall-config.jar . group-internal gen-audit
+```
+
+The same rule set, but nothing is dropped: every `DROP` and `REJECT` - the template's own, blocked
+addresses, anti-spoofing chains, `customRules` in either spelling (`-j`/`--jump`) - becomes
+`-j LOG --log-prefix "would-drop <chain>: "`, and every chain policy is `ACCEPT`. Deploy it first,
+read the log for a while, then deploy the real rules: a forgotten flow shows up as a log line
+instead of an outage. Policies stay `ACCEPT`, so audit mode protects nothing by itself.
+
 ## Next
 
 - [Rule derivation](/firewall-config/internals/packet-derivation/) — the algorithm behind all of this.

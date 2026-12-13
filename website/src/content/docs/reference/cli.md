@@ -53,6 +53,10 @@ with an option, `-f`/`--force`, and it must come last.
 | `critsoft.CritSoftCollectorMain` | `<redmine-url> <redmine-page> <redmine-key> <software-cards-dir>` | Critical-software table pushed to Redmine |
 | `l2.editor.create.L2CustomParameters` | — | Prints a sample `<prefix>-l2-additions.yml` |
 
+Two system properties change every positional command: `-Dfirewall.overlay=<name>` loads the
+description with `overlays/<name>/` on top, and `-Dfirewall.audit=true` makes `Main` write rules that
+log instead of dropping (see [iptables](/firewall-config/generators/iptables/#audit-mode)).
+
 ## picocli commands
 
 | Class | Extra options | Output |
@@ -63,9 +67,12 @@ with an option, `-f`/`--force`, and it must come last.
 | `MainL2DiagramEditor` | — | Interactive Swing editor; `s` saves `<prefix>-l2-positions.properties` |
 | `MainL2Labels` | — | `target/labels.html` |
 | `MainL2WireLabels` | takes only `<dir>` | `test.svg` |
+| `MainBird` | `<config-dir> <output-dir>`, `--overlay` | `<host>.conf.j2` for every router and routed host, `topology.json` - see [BIRD](/firewall-config/generators/bird/) |
 | `MainExternalServices` | `-t/--tags` (default `ingress-nginx`), `-a/--access` (default `internet`) | Textile rows on stdout |
 | `MainPodmanCheckTable` | `--results-dir` (**required**) | Textile matrix on stdout |
 | `MainPodmanCheckHardningGuide` | `--result-file`, `--redmine-url`, `--redmine-key`, `--redmine-project`, `--redmine-parent-issue-id`, `--redmine-enabled` | Textile guide on stdout; optionally creates Redmine issues |
+
+Every command built on the `<dir> <prefix>` base also takes `--overlay <name>`.
 
 ## Fixed output paths
 

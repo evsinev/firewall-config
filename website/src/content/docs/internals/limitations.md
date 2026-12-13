@@ -187,6 +187,24 @@ prefix they never read. Pass `current`.
   change* section of `CLAUDE.md`. Bind zone files are compared by record lines only, because their
   headers carry a timestamp, the local hostname and `user.name`.
 
+## BGP-routed descriptions
+
+- **A zone is trusted.** Anti-spoofing on the routers separates zones, not the hosts of one zone: a
+  host can send with the service address of its neighbour, and the routers cannot tell. Binding
+  addresses to switch ports is outside the generator.
+- **The zone is the third octet of the service address.** It names the BFD key of the zone and the
+  neighbours in the BIRD configuration; a numbering that breaks this rule needs a code change.
+- **VRRP rules only for routers of routed hosts.** MSK-style descriptions keep declaring VRRP as
+  `vrrp://` services; the pairs are still not printed for them.
+- **A router through its pair reaches service addresses only.** iBGP carries the `/32` of the service
+  addresses, nothing else, so no FORWARD is derived for a link address through the pair.
+- **The host "internet" (`0.0.0.0/0`) on a routed host** is accepted from any source on the host
+  itself, as on any host; the boundary is the router's FORWARD, which is pinned to the WAN.
+- **VIPs announced by servers** (`servers.<name>.vips` of the old ansible template) are not modelled:
+  a virtual address without a VRRP pair is a configuration error.
+- **The wiki cache is shared by overlays.** `pages_history.yml` belongs to the base description; MainWiki
+  run with an overlay skips pages whose hash it already published for another environment.
+
 ## Next
 
 - [Rule derivation](/firewall-config/internals/packet-derivation/) — the behaviour these caveats qualify.

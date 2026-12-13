@@ -11,6 +11,22 @@ jar and publishes it as `firewall-config-1.2.0.jar`
 
 ## [Unreleased]
 
+### Added
+
+- **BGP-routed hosts.** A host may declare `routers:` instead of `gw:`: its service address is the
+  interface with `role: service` (`dummy0`), its routers a pair with a `role: sync` link, the
+  parameters in a new `routing.yml`. For such a description the generator derives the flows by
+  address (no `-i/-o` on the routed side, the external side pinned to the WAN and its `vmac`, DNAT
+  only from the published address), the BGP/BFD/iBGP/conntrackd/VRRP sessions per session with
+  `CT --notrack` and TTL 255, anti-spoofing chains on the routers and the network installation
+  rules. A description without `routers:` generates byte for byte as before.
+- **`MainBird`** writes the BIRD 3 configuration of every router and routed host as a Jinja template
+  for ansible (keys stay in ansible) and `topology.json` for the inventory check.
+- **Overlays.** `overlays/<name>/` replaces host files and `routing.yml` of a description:
+  `-Dfirewall.overlay=<name>`, or `--overlay <name>` of the picocli commands. `gw:` may name a VIP.
+- **Audit mode.** `-Dfirewall.audit=true` writes rules that log `would-drop <chain>` instead of dropping.
+- `netmask` takes any prefix length in the rules and the BGP model.
+
 ## [1.4.1] — 2026-12-07
 
 A security release. Regenerate and deploy the rules on every host: each generated `iptables-save`
