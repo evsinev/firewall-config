@@ -73,6 +73,17 @@ public class Main {
         velocity.add("custom-prerouting-rules" , packetService.getCustomRules(host, ChainType.PREROUTING));
         velocity.add("custom-postrouting-rules", packetService.getCustomRules(host, ChainType.POSTROUTING));
 
+        List<RoutingRule>  routingRules  = packetService.getRoutingRules(host);
+        List<SourceFilter> sourceFilters = packetService.getSourceFilters(host);
+        boolean rawNeeded = !sourceFilters.isEmpty();
+        for (RoutingRule rule : routingRules) {
+            rawNeeded |= rule.notrack || rule.helper != null;
+        }
+        velocity.add("routing-rules"   , routingRules);
+        velocity.add("source-filters"  , sourceFilters);
+        velocity.add("raw-needed"      , rawNeeded);
+        velocity.add("router-of-routed", packetService.isRouterOfRoutedHosts(host));
+
         PrintWriter out = new PrintWriter(new FileWriter(new File(aDir, host)));
         try {
             velocity.processTemplate(Main.class.getResource("/iptables.vm"), out);

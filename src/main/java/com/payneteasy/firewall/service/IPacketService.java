@@ -28,4 +28,13 @@ public interface IPacketService {
     List<TBlockedIpAddress> getBlockedIpAddresses(String aHostname);
 
     List<TCustomRule> getCustomRules(String aHost, ChainType aChainType);
+
+    /** BGP, BFD, VRRP, conntrackd and installation rules of a routed description; empty otherwise. */
+    List<RoutingRule> getRoutingRules(String aHostname);
+
+    /** Anti-spoofing chains of a router of routed hosts; empty for any other host. */
+    List<SourceFilter> getSourceFilters(String aHostname);
+
+    /** The host routes for routed (BGP) hosts: its FORWARD drops INVALID without a reset. */
+    boolean isRouterOfRoutedHosts(String aHostname);
 }

@@ -137,6 +137,85 @@ public class BgpIptablesGoldenTest {
         assertThat(pfw1, containsString("-A PREROUTING -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443"));
     }
 
+    /** A zone VLAN admits its network and the service addresses of the hosts linked into it - nothing else. */
+    @Test
+    public void aZoneVlanAdmitsOnlyItsHosts() throws Exception {
+        String pfw1 = generate(null).get("pfw-1");
+
+        assertThat(chain(pfw1, "src-eno1.220"), contains(
+                "-A src-eno1.220 -s 10.117.20.0/24 -j RETURN",
+                "-A src-eno1.220 -s 10.116.20.21/32 -j RETURN",
+                "-A src-eno1.220 -s 10.116.20.22/32 -j RETURN",
+                "-A src-eno1.220 -s 0.0.0.0/32 -d 255.255.255.255/32 -p udp --sport 68 --dport 67 -j RETURN",
+                "-A src-eno1.220 -j DROP"));
+        // network B: no installation, so no DHCP exception
+        assertThat(chain(pfw1, "src-enp1s0f3.220"), contains(
+                "-A src-enp1s0f3.220 -s 10.118.20.0/24 -j RETURN",
+                "-A src-enp1s0f3.220 -s 10.116.20.21/32 -j RETURN",
+                "-A src-enp1s0f3.220 -s 10.116.20.22/32 -j RETURN",
+                "-A src-enp1s0f3.220 -j DROP"));
+        // the other router installs nothing: no DHCP exception at all
+        assertThat(generate(null).get("pfw-2"), not(containsString("--sport 68 --dport 67")));
+    }
+
+    /** WAN and its vmac drop the internal networks; the sync link is not filtered. */
+    @Test
+    public void theOutsideDropsInternalSources() throws Exception {
+        String pfw1 = generate(null).get("pfw-1");
+
+        assertThat(pfw1, containsString("-A PREROUTING -i eno2 -j src-outside\n-A PREROUTING -i vrrp.17 -j src-outside\n"));
+        assertThat(chain(pfw1, "src-outside"), contains(
+                "-A src-outside -s 10.116.0.0/16 -j DROP",
+                "-A src-outside -s 10.117.0.0/16 -j DROP",
+                "-A src-outside -s 10.118.0.0/16 -j DROP"));
+        assertThat(pfw1, not(containsString("-A PREROUTING -i enp1s0f1 -j")));
+    }
+
+    /** Installation on network A of the installation server: DHCP, TFTP via the helper, HTTP. */
+    @Test
+    public void theInstallationServerServesNetworkA() throws Exception {
+        Map<String, String> generated = generate(null);
+        String pfw1 = generated.get("pfw-1");
+
+        assertThat(pfw1, containsString("-A PREROUTING -i eno1.220 -s 10.117.20.0/24 -d 10.117.20.2/32 -p udp --dport 69 -j CT --helper tftp"));
+        assertThat(pfw1, containsString("-A INPUT -i eno1.220 -s 0.0.0.0/32 -d 255.255.255.255/32 -p udp --sport 68 --dport 67 -j ACCEPT"));
+        assertThat(pfw1, containsString("-A INPUT -i eno1.220 -s 10.117.20.0/24 -d 10.117.20.2/32 -p tcp --dport 80 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT"));
+        assertThat(pfw1, not(containsString("-i enp1s0f3.220 -s 10.118.20.0/24 -d 10.118.20.2/32 -p tcp --dport 80")));
+        // the other router fetches packages over the sync link
+        assertThat(generated.get("pfw-2"), containsString("-A OUTPUT -o enp1s0f1 -s 10.117.0.2/32 -d 10.117.0.1/32 -p tcp --dport 80 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT"));
+        assertThat(generated.get("srv-pro-1"), not(containsString("--helper")));
+    }
+
+    /** A router of routed hosts drops INVALID quietly in FORWARD - before any reset. */
+    @Test
+    public void aRouterDropsInvalidWithoutReset() throws Exception {
+        String pfw1 = generate(null).get("pfw-1");
+        int invalid = pfw1.indexOf("-A FORWARD -m state --state INVALID -j DROP");
+
+        assertThat(invalid, greaterThan(0));
+        assertThat(invalid, lessThan(pfw1.indexOf("-A FORWARD  -p tcp -j REJECT --reject-with tcp-reset")));
+        assertThat(generate(null).get("srv-pro-1"), not(containsString("--state INVALID")));
+    }
+
+    /** Servers get no anti-spoofing chains - only the routers do; their *raw holds the notrack rules only. */
+    @Test
+    public void serversHaveNoSourceChains() throws Exception {
+        String server = generate(null).get("srv-pro-1");
+
+        assertThat(server, containsString("*raw\n"));
+        assertThat(server, not(containsString("src-")));
+    }
+
+    private static List<String> chain(String aText, String aChain) {
+        List<String> lines = new ArrayList<>();
+        for (String line : aText.split("\n")) {
+            if (line.startsWith("-A " + aChain + " ")) {
+                lines.add(line);
+            }
+        }
+        return lines;
+    }
+
     private void assertGroupMatchesGolden(String aOverlay, String aGoldenDir) throws Exception {
         Map<String, String> generated = generate(aOverlay);
         assertThat(generated.keySet(), contains("pfw-1", "pfw-2", "srv-out-1", "srv-pro-1", "srv-pro-2", "srv-pub-1", "srv-ui-1"));

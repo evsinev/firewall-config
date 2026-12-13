@@ -298,6 +298,245 @@ public class PacketServiceImpl implements IPacketService {
         return new ArrayList<>(addresses);
     }
 
+    @Override
+    public boolean isRouterOfRoutedHosts(String aHostname) {
+        return isRouter(theConfigDao.getHostByName(aHostname));
+    }
+
+    @Override
+    public List<RoutingRule> getRoutingRules(String aHostname) {
+        List<RoutingRule> rules = new ArrayList<>();
+        TRouting routing = theConfigDao.getRouting();
+        if(routing == null) {
+            return rules;
+        }
+        THost host = theConfigDao.getHostByName(aHostname);
+
+        if(host.isRouted()) {
+            // eBGP with each router over every link: the host opens the connection, the router is passive
+            for (String routerName : host.routers) {
+                THost router = theConfigDao.getHostByName(routerName);
+                for (TInterface link : linkInterfaces(host)) {
+                    TInterface theirs = RoutingValidator.findInterfaceInNetwork(router, link);
+                    addBgpClient(rules, "bgp " + router.name, link.name, link.ip, theirs.ip);
+                    addBfd(rules, "bfd " + router.name, link.name, link.ip, theirs.ip);
+                }
+            }
+            // neighbours in the zone: static routes guarded by BFD over every shared network
+            for (THost other : theConfigDao.listHosts()) {
+                if(!other.isRouted() || other.name.equals(host.name)) {
+                    continue;
+                }
+                for (TInterface link : linkInterfaces(host)) {
+                    TInterface theirs = RoutingValidator.findInterfaceInNetwork(other, link);
+                    if(theirs != null) {
+                        addBfd(rules, "bfd " + other.name, link.name, link.ip, theirs.ip);
+                    }
+                }
+            }
+        }
+
+        for (THost routed : findRoutedHostsOf(host)) {
+            for (TInterface link : linkInterfaces(routed)) {
+                TInterface mine = RoutingValidator.findInterfaceInNetwork(host, link);
+                addBgpServer(rules, "bgp " + routed.name, mine.name, mine.ip, link.ip);
+                addBfd(rules, "bfd " + routed.name, mine.name, mine.ip, link.ip);
+            }
+        }
+
+        THost peer = findSyncPeer(host);
+        if(peer != null) {
+            TInterface sync = RoutingValidator.findSync(host);
+            TInterface peerSync = RoutingValidator.findSync(peer);
+            // iBGP: both routers open the connection
+            addBgpClient(rules, "ibgp " + peer.name, sync.name, sync.ip, peerSync.ip);
+            addBgpServer(rules, "ibgp " + peer.name, sync.name, sync.ip, peerSync.ip);
+            addBfd(rules, "bfd " + peer.name, sync.name, sync.ip, peerSync.ip);
+            // conntrackd: ordinary UDP with TTL 64, tracked
+            rules.add(RoutingRule.out("conntrackd " + peer.name, sync.name, sync.ip, peerSync.ip, "udp", RoutingRule.EPHEMERAL_PORTS, "3780"));
+            rules.add(RoutingRule.in ("conntrackd " + peer.name, sync.name, peerSync.ip, sync.ip, "udp", RoutingRule.EPHEMERAL_PORTS, "3780"));
+            if(peer.name.equals(routing.install_server)) {
+                // the other router installs packages from the installation server over the sync link
+                rules.add(RoutingRule.out("install http " + peer.name, sync.name, sync.ip, peerSync.ip, "tcp", null, "80").state("NEW,RELATED,ESTABLISHED"));
+                rules.add(RoutingRule.in ("install http " + peer.name, sync.name, peerSync.ip, sync.ip, "tcp", "80", null).state("RELATED,ESTABLISHED"));
+            }
+            if(host.name.equals(routing.install_server)) {
+                rules.add(RoutingRule.in ("install http " + peer.name, sync.name, peerSync.ip, sync.ip, "tcp", null, "80").state("NEW,RELATED,ESTABLISHED"));
+                rules.add(RoutingRule.out("install http " + peer.name, sync.name, sync.ip, peerSync.ip, "tcp", "80", null).state("RELATED,ESTABLISHED"));
+            }
+        }
+
+        if(isRouter(host)) {
+            addVrrp(rules, host);
+        }
+
+        if(host.name.equals(routing.install_server)) {
+            for (TInterface iface : findInstallInterfaces(host)) {
+                addInstall(rules, iface);
+            }
+        }
+        return rules;
+    }
+
+    @Override
+    public List<SourceFilter> getSourceFilters(String aHostname) {
+        List<SourceFilter> filters = new ArrayList<>();
+        TRouting routing = theConfigDao.getRouting();
+        THost host = theConfigDao.getHostByName(aHostname);
+        if(routing == null || !isRouter(host)) {
+            return filters;
+        }
+        List<TInterface> install = host.name.equals(routing.install_server) ? findInstallInterfaces(host) : Collections.<TInterface>emptyList();
+        SourceFilter outside = new SourceFilter();
+        outside.name = "src-outside";
+        outside.denied.addAll(routing.internal_nets);
+
+        for (TInterface iface : host.interfaces) {
+            if(!Networks.isIpAddress(iface.ip) || iface.isSync() || iface.isService()) {
+                continue;
+            }
+            Set<String> services = new TreeSet<>(new Comparator<String>() {
+                @Override
+                public int compare(String aLeft, String aRight) {
+                    return Long.compare(Ipv4.parse(aLeft), Ipv4.parse(aRight));
+                }
+            });
+            for (THost routed : findRoutedHostsOf(host)) {
+                for (TInterface link : linkInterfaces(routed)) {
+                    if(RoutingValidator.findInterfaceInNetwork(host, link) == iface) {
+                        services.add(routed.getDefaultIp());
+                    }
+                }
+            }
+            if(services.isEmpty()) {
+                outside.interfaces.add(iface.name);
+                if(iface.vmac != null) {
+                    outside.interfaces.add(iface.vmac);
+                }
+                continue;
+            }
+            SourceFilter filter = new SourceFilter();
+            filter.name = "src-" + iface.name;
+            filter.interfaces.add(iface.name);
+            filter.allowed.add(Ipv4.networkOf(iface));
+            for (String service : services) {
+                filter.allowed.add(service + "/32");
+            }
+            filter.dhcp = install.contains(iface);
+            filters.add(filter);
+        }
+        if(!outside.interfaces.isEmpty()) {
+            filters.add(outside);
+        }
+        return filters;
+    }
+
+    private static void addBgpClient(List<RoutingRule> aRules, String aComment, String aInterface, String aMine, String aPeer) {
+        aRules.add(RoutingRule.out(aComment, aInterface, aMine, aPeer, "tcp", RoutingRule.EPHEMERAL_PORTS, "179").notrack());
+        aRules.add(RoutingRule.in (aComment, aInterface, aPeer, aMine, "tcp", "179", RoutingRule.EPHEMERAL_PORTS).notrack().ttl255());
+    }
+
+    private static void addBgpServer(List<RoutingRule> aRules, String aComment, String aInterface, String aMine, String aPeer) {
+        aRules.add(RoutingRule.in (aComment, aInterface, aPeer, aMine, "tcp", RoutingRule.EPHEMERAL_PORTS, "179").notrack().ttl255());
+        aRules.add(RoutingRule.out(aComment, aInterface, aMine, aPeer, "tcp", "179", RoutingRule.EPHEMERAL_PORTS).notrack());
+    }
+
+    /** BFD control packets go both ways to 3784, each side from an ephemeral port (measured on BIRD 3.4.1). */
+    private static void addBfd(List<RoutingRule> aRules, String aComment, String aInterface, String aMine, String aPeer) {
+        aRules.add(RoutingRule.out(aComment, aInterface, aMine, aPeer, "udp", RoutingRule.EPHEMERAL_PORTS, "3784").notrack());
+        aRules.add(RoutingRule.in (aComment, aInterface, aPeer, aMine, "udp", RoutingRule.EPHEMERAL_PORTS, "3784").notrack().ttl255());
+    }
+
+    /** VRRP advertisements to 224.0.0.18 from the real address of the pair's interface, sent from the base interface. */
+    private void addVrrp(List<RoutingRule> aRules, THost aHost) {
+        for (TInterface iface : aHost.interfaces) {
+            Set<String> peers = new TreeSet<>();
+            for (String virtual : virtualAddresses(iface)) {
+                for (THost other : theConfigDao.listHosts()) {
+                    if(other.name.equals(aHost.name)) {
+                        continue;
+                    }
+                    for (TInterface otherIface : other.interfaces) {
+                        if(virtualAddresses(otherIface).contains(virtual)) {
+                            peers.add(other.name + " " + otherIface.ip);
+                        }
+                    }
+                }
+            }
+            for (String peer : peers) {
+                String[] nameAndAddress = peer.split(" ");
+                aRules.add(RoutingRule.out("vrrp " + nameAndAddress[0], iface.name, iface.ip, "224.0.0.18", "vrrp", null, null));
+                aRules.add(RoutingRule.in ("vrrp " + nameAndAddress[0], iface.name, nameAndAddress[1], "224.0.0.18", "vrrp", null, null).ttl255());
+            }
+        }
+    }
+
+    private static List<String> virtualAddresses(TInterface aInterface) {
+        List<String> addresses = new ArrayList<>();
+        if(hasText(aInterface.vip)) {
+            addresses.add(aInterface.vip);
+        }
+        if(aInterface.vips != null) {
+            for (TVirtualIpAddress vip : aInterface.vips) {
+                addresses.add(vip.ip);
+            }
+        }
+        return addresses;
+    }
+
+    /**
+     * Network installation on a VLAN of the installation server (dnsmasq DHCP+TFTP, nginx): DHCP from
+     * 0.0.0.0 and from the network, TFTP through the conntrack helper - the data comes from another port
+     * of the server as RELATED - and HTTP from the link addresses (the host has no dummy0 yet).
+     */
+    private static void addInstall(List<RoutingRule> aRules, TInterface aInterface) {
+        String net = Ipv4.networkOf(aInterface);
+        String me = aInterface.ip;
+        String name = aInterface.name;
+        aRules.add(RoutingRule.in ("install dhcp", name, "0.0.0.0", "255.255.255.255", "udp", "68", "67"));
+        aRules.add(RoutingRule.in ("install dhcp", name, net, me, "udp", "68", "67"));
+        aRules.add(RoutingRule.out("install dhcp", name, me, "255.255.255.255", "udp", "67", "68"));
+        aRules.add(RoutingRule.out("install dhcp", name, me, net, "udp", "67", "68"));
+        aRules.add(RoutingRule.in ("install tftp", name, net, me, "udp", null, "69").helper("tftp").state("NEW,ESTABLISHED"));
+        aRules.add(RoutingRule.out("install tftp", name, me, net, "udp", null, null).state("RELATED,ESTABLISHED"));
+        aRules.add(RoutingRule.in ("install tftp", name, net, me, "udp", null, null).state("RELATED,ESTABLISHED"));
+        aRules.add(RoutingRule.in ("install http", name, net, me, "tcp", null, "80").state("NEW,RELATED,ESTABLISHED"));
+        aRules.add(RoutingRule.out("install http", name, me, net, "tcp", "80", null).state("RELATED,ESTABLISHED"));
+    }
+
+    /** The router's interfaces in the network of the first link (network A) of each routed host. */
+    private List<TInterface> findInstallInterfaces(THost aRouter) {
+        List<TInterface> interfaces = new ArrayList<>();
+        for (THost routed : findRoutedHostsOf(aRouter)) {
+            List<TInterface> links = linkInterfaces(routed);
+            TInterface mine = RoutingValidator.findInterfaceInNetwork(aRouter, links.get(0));
+            if(mine != null && !interfaces.contains(mine)) {
+                interfaces.add(mine);
+            }
+        }
+        Collections.sort(interfaces, new Comparator<TInterface>() {
+            @Override
+            public int compare(TInterface aLeft, TInterface aRight) {
+                return Long.compare(Ipv4.parse(aLeft.ip), Ipv4.parse(aRight.ip));
+            }
+        });
+        return interfaces;
+    }
+
+    private THost findSyncPeer(THost aHost) {
+        TInterface sync = RoutingValidator.findSync(aHost);
+        if(sync == null) {
+            return null;
+        }
+        for (THost other : theConfigDao.listHosts()) {
+            TInterface otherSync = other.name.equals(aHost.name) ? null : RoutingValidator.findSync(other);
+            if(otherSync != null && Ipv4.inInterfaceNetwork(otherSync.ip, sync)) {
+                return other;
+            }
+        }
+        return null;
+    }
+
     private boolean hasSameVipAddress(THost aLeft, THost aRight, String aGateway) {
         boolean leftFound = false;
         for (TInterface iface : aLeft.interfaces) {
