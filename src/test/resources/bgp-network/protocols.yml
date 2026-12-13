@@ -1,0 +1,50 @@
+protocols:
+
+- name:          ssh
+  protocol:      tcp
+  port:          22
+  program:       sshd
+  description:   Secure Shell
+  justification: Administrative access
+
+- name:          http
+  protocol:      tcp
+  port:          80
+  program:       nginx
+  description:   HTTP
+  justification: Web access
+
+- name:          https
+  protocol:      tcp
+  port:          443
+  program:       nginx
+  description:   HTTP over TLS
+  justification: Encrypted web access
+
+- name:          dns
+  protocol:      udp
+  port:          53
+  program:       named
+  description:   Domain Name System
+  justification: Name resolution
+
+- name:          bgp
+  protocol:      tcp
+  port:          179
+  program:       bird
+  description:   BGP, router and routed host
+  justification: Routes between the zones
+
+- name:          bfd
+  protocol:      udp
+  port:          3784
+  program:       bird
+  description:   BFD single hop
+  justification: Fast failure detection
+
+- name:          conntrackd
+  protocol:      udp
+  port:          3780
+  program:       conntrackd
+  description:   conntrackd FTFW
+  justification: Connection table sync between the routers

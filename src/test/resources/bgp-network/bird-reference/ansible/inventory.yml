@@ -1,0 +1,50 @@
+# Обезличенный инвентарь в форме ansible-spb-1 (CLAUDE.md: реальные адреса не коммитим).
+# 10.116/117/118 вместо 10.16/17/18, WAN — RFC 5737. Только для эталона паритета bird.conf.
+all:
+  vars:
+    ansible_connection: local
+    ansible_managed: "Ansible managed: reference render"
+    routing_master_key: "reference-master-key-not-a-secret-0123456789"
+    routing_as_fw: 65001
+    routing_as_srv: 65002
+    routing_fw:
+      pfw-1: { octet: 2, sync: 10.117.0.1 }
+      pfw-2: { octet: 3, sync: 10.117.0.2 }
+    routing_sync_prefix: 30
+    routing_internal_nets: [10.116.0.0/16, 10.117.0.0/16, 10.118.0.0/16]
+    routing_nets:
+      - { id: a, prefix: "10.117", srv_if: eth0 }
+      - { id: b, prefix: "10.118", srv_if: eth1 }
+    bfd_interval: 100 ms
+    bfd_multiplier: 3
+    servers:
+      srv-pub-1: { zone: 1, y: 21 }
+      srv-out-1: { zone: 2, y: 21 }
+      srv-ui-1:  { zone: 3, y: 21 }
+      srv-pro-1: { zone: 20, y: 21 }
+      srv-pro-2: { zone: 20, y: 22, vips: [10.116.20.100] }
+    routing_zones: "{{ servers.values() | map(attribute='zone') | unique | sort }}"
+    vrrp_gw: 203.0.113.1
+    vrrp_vip_addr: 203.0.113.4
+  children:
+    main_fw:
+      vars:
+        fw: "{{ routing_fw[inventory_hostname] }}"
+        fw_peer_name: "{{ (routing_fw.keys() | list | difference([inventory_hostname])) | first }}"
+        fw_peer: "{{ routing_fw[fw_peer_name] }}"
+        if_lan_a: eno1
+        if_lan_b: enp1s0f3
+        if_sync: enp1s0f1
+      hosts:
+        pfw-1:
+        pfw-2:
+    servers:
+      vars:
+        srv: "{{ servers[inventory_hostname] }}"
+        srv_dummy: "10.116.{{ srv.zone }}.{{ srv.y }}"
+      hosts:
+        srv-pub-1:
+        srv-out-1:
+        srv-ui-1:
+        srv-pro-1:
+        srv-pro-2:

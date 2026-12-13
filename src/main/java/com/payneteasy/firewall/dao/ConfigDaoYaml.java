@@ -49,6 +49,28 @@ public class ConfigDaoYaml implements IConfigDao {
         
         theProtocolsMap = new HashMap<String, TProtocol>();
         theProtocols = loadProtocols(new File(aDir, "protocols.yml"));
+
+        theRouting = loadRouting(new File(aDir, "routing.yml"));
+        RoutingValidator.validate(theHosts, theMap, theRouting);
+    }
+
+    /** routing.yml is optional: only a description with routed (BGP) hosts needs it. */
+    private TRouting loadRouting(File aFile) throws IOException {
+        if (!aFile.exists()) {
+            return null;
+        }
+        try (Reader in = Files.newReader(aFile, Charsets.UTF_8)) {
+            TRouting routing = theYaml.loadAs(in, TRouting.class);
+            if (routing == null) {
+                throw new IllegalStateException("routing.yml is empty: " + aFile.getAbsolutePath());
+            }
+            return routing;
+        }
+    }
+
+    @Override
+    public TRouting getRouting() {
+        return theRouting;
     }
 
     @Override
@@ -410,4 +432,5 @@ public class ConfigDaoYaml implements IConfigDao {
     public final Map<String, TPageHistory> thePagesHistoryMap;
     public final TProtocols theProtocols;
     public final Map<String, TProtocol> theProtocolsMap;
+    public final TRouting theRouting;
 }

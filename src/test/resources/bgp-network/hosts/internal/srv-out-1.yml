@@ -1,0 +1,28 @@
+description:   Outgoing services
+justification: Fixture server in zone 2
+routers: [pfw-1, pfw-2]
+
+interfaces:
+
+- name:    dummy0
+  ip:      10.116.2.21
+  netmask: 32
+  role:    service
+
+- name: eth0
+  ip:   10.117.2.21
+
+- name: eth1
+  ip:   10.118.2.21
+
+- name: ipmi
+  ip:   skip
+
+services:
+- url:    ssh
+  name:   ssh
+  access: [pfw-1, pfw-2]
+
+- url:    dns
+  name:   dns
+  access: [group-internal]

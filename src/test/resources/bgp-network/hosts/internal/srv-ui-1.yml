@@ -1,0 +1,26 @@
+description:   User interface
+justification: Fixture server in zone 3
+routers: [pfw-1, pfw-2]
+
+interfaces:
+
+- name:    dummy0
+  ip:      10.116.3.21
+  netmask: 32
+  role:    service
+
+- name: eth0
+  ip:   10.117.3.21
+
+- name: eth1
+  ip:   10.118.3.21
+
+- name: ipmi
+  ip:   skip
+
+services_links: ssh
+
+services:
+- url:    https 8443
+  name:   ui
+  access: [srv-pub-1]

@@ -47,4 +47,7 @@ public interface IConfigDao {
     Collection<THost> listHostsByFilter(String ... aArguments);
 
     Map<String, String> listNetworksNames();
+
+    /** routing.yml, or null for a description without routed (BGP) hosts. */
+    TRouting getRouting();
 }

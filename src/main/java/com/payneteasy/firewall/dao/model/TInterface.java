@@ -34,6 +34,22 @@ public class TInterface {
 
     public List<TVirtualIpAddress> vips;
 
+    /**
+     * What the address is for in a routed (BGP) description: {@code service} - the host's service
+     * address (dummy0 /32), {@code sync} - the direct link between the two routers (iBGP, conntrackd).
+     * Absent - an ordinary interface.
+     */
+    public String role;
+
+    /**
+     * The macvlan interface keepalived creates for this interface with use_vmac (vrrp.17): packets to
+     * the VIP arrive on it, not on this interface.
+     */
+    public String vmac;
+
+    public static final String ROLE_SERVICE = "service";
+    public static final String ROLE_SYNC    = "sync";
+
     public String getLongNetmask() {
         if(netmask == null) {
             return "255.255.255.0";
@@ -47,6 +63,14 @@ public class TInterface {
 
     public String getVrrpPriority() {
         return vrrpPriority != null ? vrrpPriority : "100";
+    }
+
+    public boolean isService() {
+        return ROLE_SERVICE.equals(role);
+    }
+
+    public boolean isSync() {
+        return ROLE_SYNC.equals(role);
     }
 
     public boolean skipIpAddress() {
@@ -84,6 +108,8 @@ public class TInterface {
                 ", vrrpPriority='" + vrrpPriority + '\'' +
                 ", vlan='" + vlan + '\'' +
                 ", vips=" + vips +
+                ", role='" + role + '\'' +
+                ", vmac='" + vmac + '\'' +
                 '}';
     }
 }

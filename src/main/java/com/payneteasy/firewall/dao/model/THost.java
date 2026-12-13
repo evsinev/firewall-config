@@ -37,7 +37,33 @@ public class THost {
      */
     public boolean external_peer;
 
+    /**
+     * Hosts that route for this host by BGP (SPB-1), instead of a static {@code gw}. A host with
+     * routers is "routed": its rules are derived without interfaces and its default address is the
+     * interface with {@code role: service}. Mutually exclusive with {@code gw}.
+     */
+    public List<String> routers;
+
+    public boolean isRouted() {
+        return routers != null && !routers.isEmpty();
+    }
+
+    /** The interface with {@code role: service}, or null. */
+    public TInterface getServiceInterface() {
+        for (TInterface iface : interfaces) {
+            if (iface.isService()) {
+                return iface;
+            }
+        }
+        return null;
+    }
+
     public String getDefaultIp() {
+        TInterface service = getServiceInterface();
+        if(service != null) {
+            return service.ip;
+        }
+
         String ip = interfaces.get(0).ip;
         if(Networks.isIpAddress(ip)) {
             return ip;
@@ -82,6 +108,7 @@ public class THost {
                 ", color='" + color + '\'' +
                 ", blockedIpAddresses=" + blockedIpAddresses +
                 ", external_peer=" + external_peer +
+                ", routers=" + routers +
                 ", services_links='" + services_links + '\'' +
                 ", customRules=" + customRules +
                 '}';
