@@ -21,10 +21,14 @@ public class AuditMode {
 
     private static final Pattern POLICY = Pattern.compile("^(:\\S+\\s+)DROP(\\s.*)$");
     /** The target in either spelling, -j or --jump (customRules are free text). */
-    private static final Pattern RULE   = Pattern.compile("^((?:-A|--append)\\s+(\\S+)\\s.*?)(?:-j|--jump)\\s+(DROP|REJECT)(\\s.*)?$");
+    private static final Pattern RULE   = Pattern.compile("^((?:-A\\s*|--append(?:=|\\s+))(\\S+)\\s.*?)(?:-j\\s*|--jump(?:=|\\s+))(DROP|REJECT)(\\s.*)?$");
 
-    /** A line that still drops, in any spelling - what the audit output must not contain. */
-    public static final Pattern DROPPING = Pattern.compile("(^|\\s)(-j|--jump)\\s+(DROP|REJECT)\\b|^:\\S+\\s+DROP\\b");
+    /**
+     * What the audit output must not contain: a rule line with DROP or REJECT anywhere - however its target
+     * is spelt (-j DROP, -jDROP, --jump=DROP) - or a DROP policy. Deliberately broad: a rule the rewrite
+     * did not understand stops the generation instead of slipping through.
+     */
+    public static final Pattern DROPPING = Pattern.compile("^[^#].*(?:(?<![A-Za-z])|(?<=-j))(DROP|REJECT)(?![A-Za-z])|^:\\S+\\s+DROP\\b");
 
     public static boolean isEnabled() {
         return Boolean.parseBoolean(System.getProperty(PROPERTY));

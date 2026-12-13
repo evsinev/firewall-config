@@ -271,7 +271,13 @@ public class RoutingValidator {
                 boolean sharesNetwork = false;
                 for (int i = 0; i < leftLinks.size(); i++) {
                     for (int j = 0; j < rightLinks.size(); j++) {
-                        if (Ipv4.networkOf(leftLinks.get(i)).equals(Ipv4.networkOf(rightLinks.get(j)))) {
+                        if (overlapsUnequally(leftLinks.get(i), rightLinks.get(j))) {
+                            throw new IllegalStateException(format("Link networks %s of %s.%s and %s of %s.%s overlap but differ."
+                                    + "\nNeighbours in a zone share exactly one network per link; an overlap makes the routes and the rules disagree."
+                                    , Ipv4.networkOf(leftLinks.get(i)), left.name, leftLinks.get(i).name
+                                    , Ipv4.networkOf(rightLinks.get(j)), right.name, rightLinks.get(j).name));
+                        }
+                        if (sameLinkNetwork(leftLinks.get(i), rightLinks.get(j))) {
                             sharesNetwork = true;
                             if (i != j) {
                                 throw new IllegalStateException(format("Network %s is link %d of %s (%s) but link %d of %s (%s)."
@@ -290,6 +296,16 @@ public class RoutingValidator {
                 }
             }
         }
+    }
+
+    /** The one criterion of "the same link network", shared by the validator, iptables and BIRD: equal network and prefix. */
+    public static boolean sameLinkNetwork(TInterface aLeft, TInterface aRight) {
+        return Ipv4.networkOf(aLeft).equals(Ipv4.networkOf(aRight));
+    }
+
+    private static boolean overlapsUnequally(TInterface aLeft, TInterface aRight) {
+        return !sameLinkNetwork(aLeft, aRight)
+                && (Ipv4.inInterfaceNetwork(aRight.ip, aLeft) || Ipv4.inInterfaceNetwork(aLeft.ip, aRight));
     }
 
     /** The zone of a routed host: the third octet of its service address (dummy0 10.116.x.y). */

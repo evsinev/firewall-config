@@ -124,6 +124,12 @@ preferences:                      # per router, per link of the host (A, B)
 Nothing of this is declared per host, and a description without `routers:` gets none of it - the
 MSK-style estates generate byte for byte as before.
 
+## What stays with ansible
+
+The generator writes iptables (IPv4) and BIRD. `dummy0`, `rp_filter`, the permanent `unreachable`
+routes, keepalived (it enables `default_out`), conntrackd and `ip6tables` stay with ansible - see
+[Limitations](/firewall-config/internals/limitations/#bgp-routed-descriptions).
+
 ## The office stand: overlays
 
 `overlays/<name>/` holds files that replace the files with the same path - only `hosts/**.yml` and

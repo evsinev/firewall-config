@@ -125,7 +125,8 @@ Regardless of file:
 
 ## Traps
 
-- **Netmasks**: only `/24` (implied) and `/16` are supported; anything else throws from
+- **Netmasks** (descriptions with `gw`; a routed description uses exact prefixes, see below): only
+  `/24` (implied) and `/16` are supported; anything else throws from
   `TInterface.getLongNetmask()`. The `/24` assumption also leaks into `networks.yml` keys and into the
   "same network" suppression filter.
 - **SNAT to a private destination needs `external_peer: true` on that host** (partners behind

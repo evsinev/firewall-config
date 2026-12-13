@@ -25,7 +25,8 @@ jar and publishes it as `firewall-config-1.2.0.jar`
 - **Overlays.** `overlays/<name>/` replaces host files and `routing.yml` of a description:
   `-Dfirewall.overlay=<name>`, or `--overlay <name>` of the picocli commands. `gw:` may name a VIP.
 - **Audit mode.** `-Dfirewall.audit=true` writes rules that log `would-drop <chain>` instead of dropping.
-- `netmask` takes any prefix length in the rules and the BGP model.
+- In a routed description `netmask` takes any prefix length (`/32`, `/30`, `/29`) and is used exactly.
+  Descriptions with static gateways keep the `/24` rule of before, unchanged.
 
 ## [1.4.1] — 2026-12-07
 

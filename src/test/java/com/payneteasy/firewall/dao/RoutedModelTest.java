@@ -269,6 +269,20 @@ public class RoutedModelTest {
                 "Network 10.117.20.0/24 is link 1 of srv-pro-1 (eth0) but link 2 of srv-pro-2 (eth1)");
     }
 
+    /**
+     * A /16 link of one zone contains the /24 links of the others: iptables would call them neighbours by
+     * containment while BIRD routes between them. Overlapping but different link networks are rejected.
+     */
+    @Test
+    public void overlappingLinkNetworksFail() throws Exception {
+        File dir = copy();
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/srv-pub-1.yml"), "- name: eth0\n  ip:   10.117.1.21", "- name: eth0\n  ip:   10.117.1.21\n  netmask: 16");
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/pfw-1.yml"), "- name: eno1.201\n  ip:   10.117.1.2", "- name: eno1.201\n  ip:   10.117.1.2\n  netmask: 16");
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/pfw-2.yml"), "- name: eno1.201\n  ip:   10.117.1.3", "- name: eno1.201\n  ip:   10.117.1.3\n  netmask: 16");
+
+        assertFailsIn(dir, "overlap but differ");
+    }
+
     @Test
     public void routersWithoutSyncFail() throws Exception {
         File dir = copy();

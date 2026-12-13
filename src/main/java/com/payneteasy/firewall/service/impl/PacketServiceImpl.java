@@ -285,7 +285,7 @@ public class PacketServiceImpl implements IPacketService {
     private static boolean shareLinkNetwork(THost aLeft, THost aRight) {
         for (TInterface link : linkInterfaces(aLeft)) {
             for (TInterface other : linkInterfaces(aRight)) {
-                if(Ipv4.inInterfaceNetwork(other.ip, link)) {
+                if(RoutingValidator.sameLinkNetwork(link, other)) {
                     return true;
                 }
             }

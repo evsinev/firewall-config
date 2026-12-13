@@ -10,9 +10,15 @@ written for run on it — but every item here has surprised somebody.
 
 ## Configuration model
 
-### Only `/24` and `/16` netmasks
+### Only `/24` and `/16` netmasks - outside the routed model
 
-`netmask:` accepts nothing except absent (meaning `/24`) and the literal `16`. Anything else throws:
+For descriptions with static gateways, and for `MainUbuntuBaseSetup`, the network of an address is
+still its `/24`. A [routed (BGP) description](/firewall-config/configuration/bgp-routing/) is different:
+its rules and BIRD use the exact prefix of every interface (`/32` for `dummy0`, `/30` for a sync link,
+`/29` for a WAN), and link networks that overlap without being equal are rejected at load time.
+
+Where the old rule applies, `netmask:` is converted to a long mask only for `MainUbuntuBaseSetup`, and
+there it accepts nothing except absent (meaning `/24`) and the literal `16`. Anything else throws:
 
 ```
 Netmask not supported yet: 25. Please add support to TInterface.getLongNetmask() method
@@ -188,6 +194,13 @@ prefix they never read. Pass `current`.
   headers carry a timestamp, the local hostname and `user.name`.
 
 ## BGP-routed descriptions
+
+- **The generator is not the whole router.** It writes iptables and BIRD; ansible keeps the rest, and the
+  scheme does not work without it: `dummy0` with the service address, `rp_filter` loose on the links,
+  the permanent `unreachable` routes (the internal `/16` on the routers, the own zone `/24` on the hosts),
+  keepalived - it enables `default_out`, which starts disabled - conntrackd, the `nf_conntrack_tftp`
+  module on the installation server, and **IPv6**: the generated rules are IPv4 only, close `ip6tables`
+  separately.
 
 - **A zone is trusted.** Anti-spoofing on the routers separates zones, not the hosts of one zone: a
   host can send with the service address of its neighbour, and the routers cannot tell. Binding

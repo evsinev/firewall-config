@@ -22,9 +22,11 @@ The output is `<host>.conf.j2`, a Jinja template: every password is a call
 password "{{ key('bgp-srv|srv-pro-1', 40) }}";
 ```
 
-and the file defines the `key` macro - `sha256(ROUTING_MASTER_KEY | label)`, 40 characters for TCP MD5,
-20 for BFD. ansible's `template` module computes the keys when it renders the file; firewall-config
-never sees the master key. The labels are the ones the hand-written `bird.conf.j2` of ansible-spb-1
+and the file defines the `key` macro: the first 40 (TCP MD5) or 20 (BFD) hex characters of
+`sha256(routing_master_key ~ '|' ~ label)`. `routing_master_key` is an **ansible variable** - ansible-spb-1
+sets it from the environment variable `ROUTING_MASTER_KEY` (`group_vars/all/routing.yml`); without it the
+render fails on an undefined variable. ansible's `template` module computes the keys when it renders the
+file; firewall-config never sees the master key. The labels are the ones the hand-written `bird.conf.j2` of ansible-spb-1
 used, so a host on the generated configuration and a host still on the old one agree on every key.
 
 ## What is in it
@@ -55,6 +57,12 @@ changes:
 
 ansible compares it with its own inventory before it touches a host: the description and the
 inventory must not disagree on names, zones, addresses or routers.
+
+## What else the host needs
+
+The configuration assumes what ansible sets up around BIRD: `dummy0` with the service address,
+loose `rp_filter`, the permanent `unreachable` routes, and keepalived, which enables `default_out` on
+the VRRP master - see [Limitations](/firewall-config/internals/limitations/#bgp-routed-descriptions).
 
 ## How it is tested
 

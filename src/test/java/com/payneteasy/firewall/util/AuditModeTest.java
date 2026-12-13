@@ -101,6 +101,28 @@ public class AuditModeTest {
                 is("-A  INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
     }
 
+    /** getopt spellings: --jump=DROP, -jDROP, --append=CHAIN. */
+    @Test
+    public void getoptSpellingsAreAudited() {
+        assertThat(AuditMode.applyToLine("-A INPUT -s 203.0.113.66 --jump=DROP"),
+                is("-A INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
+        assertThat(AuditMode.applyToLine("-A INPUT -s 203.0.113.66 -jDROP"),
+                is("-A INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
+        assertThat(AuditMode.applyToLine("--append=INPUT -s 203.0.113.66 -j REJECT"),
+                is("--append=INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
+    }
+
+    /** The safety net is the word itself: whatever the spelling, a rule line still naming DROP stops the audit. */
+    @Test
+    public void theSafetyNetCatchesEveryDropWord() {
+        for (String line : new String[]{"-A INPUT --jump=DROP", "-I INPUT -jDROP", "-A INPUT -g DROP", ":FORWARD DROP [0:0]"}) {
+            assertThat(line, AuditMode.DROPPING.matcher(line).find(), is(true));
+        }
+        for (String line : new String[]{"# for REJECT we send tcp packet", "-A INPUT -j LOG --log-prefix \"Drop Sync\"", "-A INPUT -j LOG --log-prefix \"would-drop INPUT: \""}) {
+            assertThat(line, AuditMode.DROPPING.matcher(line).find(), is(false));
+        }
+    }
+
     /** A dropping line the rewrite does not understand stops the audit instead of slipping through. */
     @Test
     public void anUnknownDroppingSpellingIsRefused() {
