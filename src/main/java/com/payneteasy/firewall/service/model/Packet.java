@@ -37,6 +37,17 @@ public class Packet extends AbstractPacket {
         return reply_interfaces;
     }
 
+    /**
+     * " -m conntrack --ctorigdst <vip> --ctorigdstport <port>" on the forward rule of a routed DNAT packet:
+     * only a packet that was really sent to the published address passes - not one sent to the internal
+     * address directly over the same interface.
+     */
+    public String dnat_origin = "";
+
+    public String getDnat_origin() {
+        return dnat_origin;
+    }
+
     public String getDnat_interface() {
         return dnat_interface;
     }

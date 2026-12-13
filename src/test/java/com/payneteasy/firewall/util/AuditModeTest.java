@@ -65,6 +65,34 @@ public class AuditModeTest {
         }
     }
 
+    /** customRules are free text: --jump and --append are the same rule as -j and -A. */
+    @Test
+    public void longSpellingsAreAuditedToo() {
+        assertThat(AuditMode.applyToLine("-A INPUT -s 203.0.113.66 --jump DROP"),
+                is("-A INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
+        assertThat(AuditMode.applyToLine("--append FORWARD -s 203.0.113.66 --jump REJECT --reject-with icmp-host-prohibited"),
+                is("--append FORWARD -s 203.0.113.66 -j LOG --log-prefix \"would-drop FORWARD: \""));
+        assertThat(AuditMode.DROPPING.matcher("-A INPUT -s 1.2.3.4 --jump DROP").find(), is(true));
+        assertThat(AuditMode.DROPPING.matcher("-A INPUT -s 1.2.3.4 -j LOG --log-prefix \"would-drop INPUT: \"").find(), is(false));
+    }
+
+    /** A customRule with --jump DROP in a description is audited end to end. */
+    @Test
+    public void aCustomRuleWithJumpIsAudited() throws Exception {
+        File dir = tmp.newFolder("demo");
+        TestFixtures.copyDemoNetworkInputs(dir);
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/fw-1.yml"),
+                "  rule:          -A INPUT -p udp -m udp --dport 33434:33534 -m limit --limit 5/min -j ACCEPT",
+                "  rule:          -A INPUT -p udp -m udp --dport 33434:33534 --jump DROP");
+
+        String audit = generate(dir, "fw-1", true);
+
+        assertThat(audit, containsString("-A INPUT -p udp -m udp --dport 33434:33534 -j LOG --log-prefix \"would-drop INPUT: \""));
+        for (String line : audit.split("\n")) {
+            assertThat(line, AuditMode.DROPPING.matcher(line).find(), is(false));
+        }
+    }
+
     @Test
     public void theLogPrefixFitsIptables() {
         String line = AuditMode.applyToLine("-A src-enp1s0f3.2201-long-name -j DROP");
@@ -89,12 +117,10 @@ public class AuditModeTest {
         int rewritten = 0;
         for (int i = 0; i < normal.length; i++) {
             String line = audit[i];
-            assertThat(line, not(containsString("-j DROP")));
-            assertThat(line, not(containsString("-j REJECT")));
-            assertThat(line, not(matchesPattern("^:\\S+\\s+DROP.*")));
+            assertThat(line, AuditMode.DROPPING.matcher(line).find(), is(false));
             if (!line.equals(normal[i])) {
                 rewritten++;
-                assertThat(normal[i], anyOf(containsString("-j DROP"), containsString("-j REJECT"), matchesPattern("^:\\S+\\s+DROP.*")));
+                assertThat(normal[i], AuditMode.DROPPING.matcher(normal[i]).find(), is(true));
                 assertThat(line, anyOf(containsString("-j LOG --log-prefix \"would-drop "), matchesPattern("^:\\S+\\s+ACCEPT.*")));
             }
         }

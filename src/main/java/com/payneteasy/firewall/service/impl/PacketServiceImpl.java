@@ -134,6 +134,10 @@ public class PacketServiceImpl implements IPacketService {
                         packet.dnat_interface = packet.routed ? " -i " + inboundInterface(findInterfaceObject(middleHost, sourceHost)) : "";
                         packet.destination_nat_address = service.nat.address;
                         packet.destination_nat_port    = service.nat.port;
+                        if(packet.routed) {
+                            packet.dnat_origin = " -m conntrack --ctorigdst " + service.nat.address
+                                    + (service.port > 0 ? " --ctorigdstport " + service.nat.port : "");
+                        }
 
                     }
 
@@ -562,6 +566,8 @@ public class PacketServiceImpl implements IPacketService {
         String name = aInterface.name;
         aRules.add(RoutingRule.in ("install dhcp", name, "0.0.0.0", "255.255.255.255", "udp", "68", "67"));
         aRules.add(RoutingRule.in ("install dhcp", name, net, me, "udp", "68", "67"));
+        // REBINDING (RFC 2131 4.3.2): a client with an address asks by broadcast
+        aRules.add(RoutingRule.in ("install dhcp", name, net, "255.255.255.255", "udp", "68", "67"));
         aRules.add(RoutingRule.out("install dhcp", name, me, "255.255.255.255", "udp", "67", "68"));
         aRules.add(RoutingRule.out("install dhcp", name, me, net, "udp", "67", "68"));
         aRules.add(RoutingRule.in ("install tftp", name, net, me, "udp", null, "69").helper("tftp").state("NEW,ESTABLISHED"));

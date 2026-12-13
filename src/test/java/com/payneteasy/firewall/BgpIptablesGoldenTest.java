@@ -93,7 +93,7 @@ public class BgpIptablesGoldenTest {
                 "-A FORWARD -s 10.116.2.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
                 + "-A FORWARD -s 0.0.0.0/0 -d 10.116.2.21 -i vrrp.17 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
         assertThat(pfw1, containsString(
-                "-A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -i vrrp.17 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
+                "-A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -i vrrp.17 -p tcp -m tcp --dport 443 -m conntrack --ctorigdst 203.0.113.4 --ctorigdstport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
                 + "-A FORWARD -s 10.116.1.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
         assertThat(pfw1, containsString("-A PREROUTING -i vrrp.17 -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443"));
         for (String line : pfw1.split("\n")) {
@@ -101,6 +101,28 @@ public class BgpIptablesGoldenTest {
                 assertThat(line, anyOf(containsString(" -o eno2 "), containsString(" -i vrrp.17 ")));
             }
         }
+    }
+
+    /**
+     * A published service passes FORWARD only after DNAT from the published address: a packet sent to the
+     * internal address directly - over the same vmac, from the office LAN for one - is not let through.
+     */
+    @Test
+    public void aPublishedServiceIsReachedOnlyThroughDnat() throws Exception {
+        String pfw1 = generate(null).get("pfw-1");
+        for (String line : pfw1.split("\n")) {
+            if (line.startsWith("-A FORWARD -s 0.0.0.0/0 -d 10.116.") && line.contains("NEW")) {
+                assertThat(line, containsString(" -m conntrack --ctorigdst 203.0.113.4 --ctorigdstport 443 "));
+            }
+        }
+        assertThat(generate("office").get("pfw-1"), containsString("--ctorigdst 10.200.0.173 --ctorigdstport 443"));
+    }
+
+    /** DHCP REBINDING (RFC 2131 4.3.2): a client that has an address asks by broadcast. */
+    @Test
+    public void dhcpRebindingIsAccepted() throws Exception {
+        assertThat(generate(null).get("pfw-1"), containsString(
+                "-A INPUT -i eno1.220 -s 10.117.20.0/24 -d 255.255.255.255/32 -p udp --sport 68 --dport 67 -j ACCEPT"));
     }
 
     /** A service of the router itself, used by a routed host: by address - the packet comes over A or B. */

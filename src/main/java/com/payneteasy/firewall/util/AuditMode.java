@@ -20,7 +20,11 @@ public class AuditMode {
     private static final int MAX_PREFIX = 29;
 
     private static final Pattern POLICY = Pattern.compile("^(:\\S+\\s+)DROP(\\s.*)$");
-    private static final Pattern RULE   = Pattern.compile("^-A (\\S+) (.*?)-j (DROP|REJECT)(\\s.*)?$");
+    /** The target in either spelling, -j or --jump (customRules are free text). */
+    private static final Pattern RULE   = Pattern.compile("^((?:-A|--append) (\\S+) .*?)(?:-j|--jump) (DROP|REJECT)(\\s.*)?$");
+
+    /** A line that still drops, in any spelling - what the audit output must not contain. */
+    public static final Pattern DROPPING = Pattern.compile("(^|\\s)(-j|--jump)\\s+(DROP|REJECT)\\b|^:\\S+\\s+DROP\\b");
 
     public static boolean isEnabled() {
         return Boolean.parseBoolean(System.getProperty(PROPERTY));
@@ -45,11 +49,11 @@ public class AuditMode {
         }
         Matcher rule = RULE.matcher(aLine);
         if (rule.matches()) {
-            String prefix = "would-drop " + rule.group(1);
+            String prefix = "would-drop " + rule.group(2);
             if (prefix.length() > MAX_PREFIX - 2) {
                 prefix = prefix.substring(0, MAX_PREFIX - 2);
             }
-            return "-A " + rule.group(1) + " " + rule.group(2) + "-j LOG --log-prefix \"" + prefix + ": \"";
+            return rule.group(1) + "-j LOG --log-prefix \"" + prefix + ": \"";
         }
         return aLine;
     }

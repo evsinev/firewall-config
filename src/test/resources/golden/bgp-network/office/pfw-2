@@ -377,7 +377,7 @@ COMMIT
 -A FORWARD -s 10.116.20.22 -d 10.116.3.21 -p tcp -m tcp --sport 8020 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # internet -> https://srv-pub-1   * --> web-app
--A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -i vrrp.17 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -i vrrp.17 -p tcp -m tcp --dport 443 -m conntrack --ctorigdst 10.200.0.173 --ctorigdstport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -s 10.116.1.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # pfw-1 -> ssh://srv-pub-1   * --> ssh

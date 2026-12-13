@@ -96,6 +96,15 @@ public class RoutingSessionsTest {
         assertMutationNoticed(text -> text.replaceFirst(" -m ttl --ttl-eq 255", ""));
     }
 
+    /** The same rule in the wrong table: CT --notrack moved from *raw to *filter. */
+    @Test
+    public void aRuleInTheWrongTableIsNoticed() throws Exception {
+        assertMutationNoticed(text -> {
+            String line = "-A OUTPUT -o eth0 -s 10.117.20.21/32 -d 10.117.20.2/32 -p tcp --sport " + EPH + " --dport 179 -j CT --notrack\n";
+            return text.replace(line, "").replace("*filter\n", "*filter\n" + line);
+        });
+    }
+
     @Test
     public void anExtraLooseRuleIsNoticed() throws Exception {
         assertMutationNoticed(text -> text.replaceFirst("(?m)^COMMIT", "-A INPUT -p tcp --sport 179 -j ACCEPT\nCOMMIT"));
@@ -114,7 +123,20 @@ public class RoutingSessionsTest {
 
     // ------------------------------------------------------------------ expected
 
+    /** CT targets live in *raw, ACCEPT rules in *filter - a CT rule in filter does not even load. */
+    private static Set<String> withTables(Set<String> aLines) {
+        Set<String> lines = new TreeSet<>();
+        for (String line : aLines) {
+            lines.add((line.contains("-j CT ") ? "raw" : "filter") + ": " + line);
+        }
+        return lines;
+    }
+
     private static Set<String> expectedForServer(String aName) {
+        return withTables(expectedForServerLines(aName));
+    }
+
+    private static Set<String> expectedForServerLines(String aName) {
         Set<String> lines = new TreeSet<>();
         int zone = SERVERS.get(aName)[0];
         int y = SERVERS.get(aName)[1];
@@ -134,6 +156,10 @@ public class RoutingSessionsTest {
     }
 
     private static Set<String> expectedForRouter(int aOctet, String aSync, String aPeerSync, String aWan, String aPeerWan) {
+        return withTables(expectedForRouterLines(aOctet, aSync, aPeerSync, aWan, aPeerWan));
+    }
+
+    private static Set<String> expectedForRouterLines(int aOctet, String aSync, String aPeerSync, String aWan, String aPeerWan) {
         Set<String> lines = new TreeSet<>();
         for (int[] server : SERVERS.values()) {
             for (String[] net : NETS) {
@@ -184,9 +210,14 @@ public class RoutingSessionsTest {
     /** Every rule that mentions a routing port or VRRP - wherever it is and however it is written. */
     private static Set<String> routingLines(String aText) {
         Set<String> lines = new TreeSet<>();
+        String table = "?";
         for (String line : aText.split("\n")) {
-            if (line.startsWith("-A") && (line.matches(".*\\b(179|3784|3780)\\b.*") || line.contains("-p vrrp"))) {
-                lines.add(line);
+            if (line.startsWith("*")) {
+                table = line.substring(1);
+            } else if (line.equals("COMMIT")) {
+                table = "?";
+            } else if (line.startsWith("-A") && (line.matches(".*\\b(179|3784|3780)\\b.*") || line.contains("-p vrrp"))) {
+                lines.add(table + ": " + line);
             }
         }
         return lines;
