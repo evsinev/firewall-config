@@ -261,6 +261,9 @@ public class BgpIptablesGoldenTest {
         int invalid = pfw1.indexOf("-A FORWARD -m state --state INVALID -j DROP");
 
         assertThat(invalid, greaterThan(0));
+        int midStream = pfw1.indexOf("-A FORWARD -p tcp ! --syn -m state --state NEW -j DROP");
+        assertThat(midStream, greaterThan(invalid));
+        assertThat(midStream, lessThan(pfw1.indexOf("-A FORWARD  -p tcp -j REJECT --reject-with tcp-reset")));
         assertThat(invalid, lessThan(pfw1.indexOf("-A FORWARD  -p tcp -j REJECT --reject-with tcp-reset")));
         assertThat(generate(null).get("srv-pro-1"), not(containsString("--state INVALID")));
     }

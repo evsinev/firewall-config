@@ -392,6 +392,9 @@ COMMIT
 #
 # INVALID - a flow seen from one side only: drop quietly, a reset would kill a connection that took another path
 -A FORWARD -m state --state INVALID -j DROP
+# the same for a TCP connection that moved here from the other router: without its state (tcp_loose) a
+# mid-stream packet is NEW - drop it quietly instead of the tcp-reset at the end of the chain
+-A FORWARD -p tcp ! --syn -m state --state NEW -j DROP
 # srv-out-1 -> https://internet     
 -A FORWARD -s 10.116.2.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -s 0.0.0.0/0 -d 10.116.2.21 -i vrrp.17 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT

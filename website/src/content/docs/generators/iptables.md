@@ -160,6 +160,11 @@ addresses, anti-spoofing chains, `customRules` in either spelling (`-j`/`--jump`
 read the log for a while, then deploy the real rules: a forgotten flow shows up as a log line
 instead of an outage. Policies stay `ACCEPT`, so audit mode protects nothing by itself.
 
+Audit mode is transparent for filtering, **not for NAT**: SNAT and DNAT are only what the description
+declares. A host that used to reach the internet through a blanket SNAT and has no declared flow loses
+that access as soon as the generated rules - audited or not - replace the old ones. Check the declared
+outgoing flows before the first deployment, or keep a temporary blanket SNAT in `customRules`.
+
 ## Next
 
 - [Rule derivation](/firewall-config/internals/packet-derivation/) — the algorithm behind all of this.
