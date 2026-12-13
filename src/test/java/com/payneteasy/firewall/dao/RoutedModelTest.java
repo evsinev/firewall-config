@@ -185,6 +185,70 @@ public class RoutedModelTest {
                 "routing.yml: install_server 'pfw-9' is not a host");
     }
 
+    @Test
+    public void aMissingAsNumberFails() throws Exception {
+        assertFails("routing.yml", "as_hosts:       65002\n", "", "routing.yml: as_routers (65001) and as_hosts (0) must both be set");
+    }
+
+    @Test
+    public void emptyInternalNetsFail() throws Exception {
+        assertFails("routing.yml", "internal_nets:  [10.116.0.0/16, 10.117.0.0/16, 10.118.0.0/16]", "internal_nets:  []",
+                "routing.yml: internal_nets is empty");
+    }
+
+    @Test
+    public void aBadBfdIntervalFails() throws Exception {
+        assertFails("routing.yml", "bfd_interval:    100 ms", "bfd_interval:    100", "routing.yml: bfd_interval '100' must be like '100 ms'");
+    }
+
+    @Test
+    public void aMissingBfdMultiplierFails() throws Exception {
+        assertFails("routing.yml", "bfd_multiplier:  3\n", "", "routing.yml: bfd_multiplier (0) must be set");
+    }
+
+    @Test
+    public void aBadErrorWaitTimeFails() throws Exception {
+        assertFails("routing.yml", "error_wait_time: 1, 60", "error_wait_time: soon", "routing.yml: error_wait_time 'soon' must be like '1, 60'");
+    }
+
+    @Test
+    public void aMissingRouterPreferenceFails() throws Exception {
+        assertFails("routing.yml", "  pfw-2: [120, 110]\n", "",
+                "routing.yml: preferences of router pfw-2 must list 2 values - one per link of srv-out-1 [eth0, eth1] - found null");
+    }
+
+    @Test
+    public void aPreferencePerLinkIsRequired() throws Exception {
+        assertFails("routing.yml", "  pfw-1: [140, 130]", "  pfw-1: [140]",
+                "routing.yml: preferences of router pfw-1 must list 2 values - one per link of srv-out-1 [eth0, eth1] - found [140]");
+    }
+
+    /** On a host with gw a service role would silently move its default address - not allowed. */
+    @Test
+    public void aServiceRoleOnAHostWithGwFails() throws Exception {
+        assertFails("hosts/internal/pfw-1.yml", "- name: eno1\n  ip:   skip", "- name: eno1\n  ip:   10.116.0.2\n  netmask: 32\n  role: service",
+                "Interface eno1 of host pfw-1 has role 'service', but pfw-1 has no routers");
+    }
+
+    /**
+     * A /16 link contains the routers' /30 sync link; matching by containment would pick enp1s0f1 as the
+     * router's interface towards the host. The networks must be equal.
+     */
+    @Test
+    public void aLinkWiderThanTheRoutersVlanFails() throws Exception {
+        assertFails("hosts/internal/srv-pro-1.yml", "- name: eth0\n  ip:   10.117.20.21", "- name: eth0\n  ip:   10.117.20.21\n  netmask: 16",
+                "Router pfw-1 has no interface in 10.117.0.0/16, the network of srv-pro-1.eth0 (10.117.20.21)");
+    }
+
+    @Test
+    public void routersWithoutSyncFail() throws Exception {
+        File dir = copy();
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/pfw-1.yml"), "  role:    sync\n", "");
+        TestFixtures.replaceOnce(new File(dir, "hosts/internal/pfw-2.yml"), "  role:    sync\n", "");
+
+        assertFailsIn(dir, "Router pfw-1 of host srv-out-1 has no interface with role 'sync'");
+    }
+
     private void assertFails(String aFile, String aOld, String aNew, String aMessage) throws Exception {
         File dir = copy();
         TestFixtures.replaceOnce(new File(dir, aFile), aOld, aNew);

@@ -108,8 +108,8 @@ public class TInterface {
                 ", vrrpPriority='" + vrrpPriority + '\'' +
                 ", vlan='" + vlan + '\'' +
                 ", vips=" + vips +
-                ", role='" + role + '\'' +
-                ", vmac='" + vmac + '\'' +
+                (role != null ? ", role='" + role + '\'' : "") +
+                (vmac != null ? ", vmac='" + vmac + '\'' : "") +
                 '}';
     }
 }

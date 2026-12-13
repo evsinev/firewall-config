@@ -80,6 +80,11 @@ public class RoutingValidator {
             if (iface.isSync()) {
                 syncs++;
             }
+            if (iface.isService() && !aHost.isRouted()) {
+                throw new IllegalStateException(format("Interface %s of host %s has role 'service', but %s has no routers."
+                        + "\nThe service address (dummy0) belongs to a routed host; on a host with gw it would silently change the address of its services."
+                        , iface.name, aHost.name, aHost.name));
+            }
         }
         if (syncs > 1) {
             throw new IllegalStateException(format("Host %s has %d interfaces with role 'sync'; a router has at most one direct link to its pair."
@@ -113,6 +118,15 @@ public class RoutingValidator {
         }
         for (String net : aRouting.internal_nets) {
             cidr("routing.yml internal_nets", net);
+        }
+        if (aRouting.bfd_interval == null || !aRouting.bfd_interval.matches("\\d+ ms")) {
+            throw new IllegalStateException(format("routing.yml: bfd_interval '%s' must be like '100 ms'.", aRouting.bfd_interval));
+        }
+        if (aRouting.bfd_multiplier <= 0) {
+            throw new IllegalStateException(format("routing.yml: bfd_multiplier (%d) must be set.", aRouting.bfd_multiplier));
+        }
+        if (aRouting.error_wait_time == null || !aRouting.error_wait_time.matches("\\d+, *\\d+")) {
+            throw new IllegalStateException(format("routing.yml: error_wait_time '%s' must be like '1, 60'.", aRouting.error_wait_time));
         }
         if (aRouting.install_server != null) {
             THost server = aHosts.get(aRouting.install_server);
@@ -185,6 +199,22 @@ public class RoutingValidator {
         if (links.isEmpty()) {
             throw new IllegalStateException(format("Routed host %s has no link interface with an address: its routers cannot reach it.", aHost.name));
         }
+        if (routers.size() > 1) {
+            for (THost router : routers) {
+                if (findSync(router) == null) {
+                    throw new IllegalStateException(format("Router %s of host %s has no interface with role 'sync'."
+                            + "\nRouters of one host are a pair: iBGP, BFD and conntrackd run over their direct link."
+                            , router.name, aHost.name));
+                }
+            }
+        }
+        for (THost router : routers) {
+            List<Integer> preference = aRouting.preferences == null ? null : aRouting.preferences.get(router.name);
+            if (preference == null || preference.size() != links.size()) {
+                throw new IllegalStateException(format("routing.yml: preferences of router %s must list %d values - one per link of %s %s - found %s."
+                        , router.name, links.size(), aHost.name, names(links), preference));
+            }
+        }
         for (TInterface link : links) {
             for (THost router : routers) {
                 if (findInterfaceInNetwork(router, link) == null) {
@@ -196,10 +226,14 @@ public class RoutingValidator {
         }
     }
 
-    /** An interface of the host with a real address in the network of the link. */
+    /**
+     * The interface of aHost in exactly the network of the link - same network and prefix, not the sync
+     * link or the service address: a /16 link must not match a router's /30 sync link inside it.
+     */
     public static TInterface findInterfaceInNetwork(THost aHost, TInterface aLink) {
+        String network = Ipv4.networkOf(aLink);
         for (TInterface iface : aHost.interfaces) {
-            if (Networks.isIpAddress(iface.ip) && !iface.isService() && Ipv4.inInterfaceNetwork(iface.ip, aLink)) {
+            if (Networks.isIpAddress(iface.ip) && !iface.isService() && !iface.isSync() && network.equals(Ipv4.networkOf(iface))) {
                 return iface;
             }
         }

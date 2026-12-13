@@ -22,7 +22,7 @@ all:
       srv-out-1: { zone: 2, y: 21 }
       srv-ui-1:  { zone: 3, y: 21 }
       srv-pro-1: { zone: 20, y: 21 }
-      srv-pro-2: { zone: 20, y: 22, vips: [10.116.20.100] }
+      srv-pro-2: { zone: 20, y: 22 }
     routing_zones: "{{ servers.values() | map(attribute='zone') | unique | sort }}"
     vrrp_gw: 203.0.113.1
     vrrp_vip_addr: 203.0.113.4

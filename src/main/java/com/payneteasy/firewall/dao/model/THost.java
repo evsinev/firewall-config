@@ -108,7 +108,7 @@ public class THost {
                 ", color='" + color + '\'' +
                 ", blockedIpAddresses=" + blockedIpAddresses +
                 ", external_peer=" + external_peer +
-                ", routers=" + routers +
+                (routers != null ? ", routers=" + routers : "") +
                 ", services_links='" + services_links + '\'' +
                 ", customRules=" + customRules +
                 '}';

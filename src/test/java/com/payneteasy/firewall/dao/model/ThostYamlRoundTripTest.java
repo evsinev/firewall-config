@@ -53,6 +53,31 @@ public class ThostYamlRoundTripTest {
         assertThat(yaml().dump(host()), containsString("!!com.payneteasy.firewall.dao.model.THost"));
     }
 
+    /**
+     * A host without routers dumps exactly as before the routed model existed: the dump is part of the
+     * NAT error message. Set, the routed fields are dumped and survive a load.
+     */
+    @Test
+    public void unsetRoutedFieldsAreNotDumped() {
+        Yaml yaml = yaml();
+
+        String plain = yaml.dump(host());
+        assertThat(plain, not(containsString("routers")));
+        assertThat(plain, not(containsString("role")));
+        assertThat(plain, not(containsString("vmac")));
+        assertThat(host().toString(), not(containsString("routers")));
+        assertThat(host().interfaces.get(0).toString(), not(containsString("role")));
+
+        THost routed = host();
+        routed.routers = Arrays.asList("pfw-1", "pfw-2");
+        routed.interfaces.get(0).role = "service";
+        routed.interfaces.get(0).vmac = "vrrp.17";
+        THost loaded = yaml.loadAs(yaml.dump(routed), THost.class);
+        assertThat(loaded.routers, contains("pfw-1", "pfw-2"));
+        assertThat(loaded.interfaces.get(0).role, is("service"));
+        assertThat(loaded.interfaces.get(0).vmac, is("vrrp.17"));
+    }
+
     /** Yamls, not new Yaml(): snakeyaml 2.x refuses the !!com.payneteasy tag on load. */
     private static Yaml yaml() {
         DumperOptions options = new DumperOptions();
