@@ -247,6 +247,28 @@ public class RoutedModelTest {
                 "Router pfw-1 has 2 interfaces [eno1, eno1.220] in 10.117.20.0/24, the network of srv-pro-1.eth0 (10.117.20.21)");
     }
 
+    /** The BIRD zone (third octet) and the iptables neighbours (shared links) must agree. */
+    @Test
+    public void aServiceAddressOutsideTheZoneOfItsLinksFails() throws Exception {
+        assertFails("hosts/internal/srv-pro-2.yml", "  ip:      10.116.20.22", "  ip:      10.116.21.22",
+                "Hosts srv-pro-1 (10.116.20.21) and srv-pro-2 (10.116.21.22) share a link network but are in different zones");
+    }
+
+    @Test
+    public void oneZoneWithoutSharedLinksFails() throws Exception {
+        assertFails("hosts/internal/srv-pub-1.yml", "  ip:      10.116.1.21", "  ip:      10.116.3.22",
+                "Hosts srv-pub-1 (10.116.3.22) and srv-ui-1 (10.116.3.21) do not share a link network but are in one zone");
+    }
+
+    /** Network A is the first link everywhere: the BFD key of the zone is named a/b after it. */
+    @Test
+    public void swappedLinksFail() throws Exception {
+        assertFails("hosts/internal/srv-pro-2.yml",
+                "- name: eth0\n  ip:   10.117.20.22\n\n- name: eth1\n  ip:   10.118.20.22",
+                "- name: eth0\n  ip:   10.118.20.22\n\n- name: eth1\n  ip:   10.117.20.22",
+                "Network 10.117.20.0/24 is link 1 of srv-pro-1 (eth0) but link 2 of srv-pro-2 (eth1)");
+    }
+
     @Test
     public void routersWithoutSyncFail() throws Exception {
         File dir = copy();

@@ -106,6 +106,15 @@ public class RoutingSessionsTest {
     }
 
     @Test
+    public void aDuplicatedRuleIsNoticed() throws Exception {
+        assertMutationNoticed(text -> {
+            String line = "-A INPUT -i eth0 -s 10.117.20.2/32 -d 10.117.20.21/32 -p tcp --sport 179 --dport " + EPH
+                    + " -m ttl --ttl-eq 255 -m conntrack --ctstate UNTRACKED -j ACCEPT\n";
+            return text.replace(line, line + line);
+        });
+    }
+
+    @Test
     public void anExtraLooseRuleIsNoticed() throws Exception {
         assertMutationNoticed(text -> text.replaceFirst("(?m)^COMMIT", "-A INPUT -p tcp --sport 179 -j ACCEPT\nCOMMIT"));
     }
@@ -124,15 +133,16 @@ public class RoutingSessionsTest {
     // ------------------------------------------------------------------ expected
 
     /** CT targets live in *raw, ACCEPT rules in *filter - a CT rule in filter does not even load. */
-    private static Set<String> withTables(Set<String> aLines) {
-        Set<String> lines = new TreeSet<>();
+    private static List<String> withTables(Set<String> aLines) {
+        List<String> lines = new ArrayList<>();
         for (String line : aLines) {
             lines.add((line.contains("-j CT ") ? "raw" : "filter") + ": " + line);
         }
+        Collections.sort(lines);
         return lines;
     }
 
-    private static Set<String> expectedForServer(String aName) {
+    private static List<String> expectedForServer(String aName) {
         return withTables(expectedForServerLines(aName));
     }
 
@@ -155,7 +165,7 @@ public class RoutingSessionsTest {
         return lines;
     }
 
-    private static Set<String> expectedForRouter(int aOctet, String aSync, String aPeerSync, String aWan, String aPeerWan) {
+    private static List<String> expectedForRouter(int aOctet, String aSync, String aPeerSync, String aWan, String aPeerWan) {
         return withTables(expectedForRouterLines(aOctet, aSync, aPeerSync, aWan, aPeerWan));
     }
 
@@ -208,8 +218,9 @@ public class RoutingSessionsTest {
     // ------------------------------------------------------------------ generated
 
     /** Every rule that mentions a routing port or VRRP - wherever it is and however it is written. */
-    private static Set<String> routingLines(String aText) {
-        Set<String> lines = new TreeSet<>();
+    /** Sorted, duplicates kept: a rule printed twice is a difference too. */
+    private static List<String> routingLines(String aText) {
+        List<String> lines = new ArrayList<>();
         String table = "?";
         for (String line : aText.split("\n")) {
             if (line.startsWith("*")) {
@@ -220,6 +231,7 @@ public class RoutingSessionsTest {
                 lines.add(table + ": " + line);
             }
         }
+        Collections.sort(lines);
         return lines;
     }
 

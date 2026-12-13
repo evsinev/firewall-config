@@ -181,9 +181,9 @@ public class BirdConfigService {
         aConfig.receiveLimit = Math.max(16, routed + aRouting.internal_nets.size() + 1);
     }
 
-    /** The zone of a routed host: the third octet of its service address (dummy0 10.16.x.y). */
+    /** The zone of a routed host (RoutingValidator checks it agrees with the shared link networks). */
     public static int zoneOf(THost aHost) {
-        return (int) ((Ipv4.parse(aHost.getDefaultIp()) >> 8) & 0xFF);
+        return RoutingValidator.zoneOf(aHost);
     }
 
     /** Links of a host - addresses that are neither the service address nor the sync link - in interface order. */

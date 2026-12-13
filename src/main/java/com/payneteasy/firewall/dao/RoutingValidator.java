@@ -54,6 +54,7 @@ public class RoutingValidator {
         }
 
         checkServiceAddressesAreUnique(aHostList);
+        checkZones(routed);
 
         for (String routerName : routerNames) {
             checkSyncPair(aHosts.get(routerName), aHosts, routerNames);
@@ -250,6 +251,60 @@ public class RoutingValidator {
             }
         }
         return found;
+    }
+
+    /**
+     * Two routed hosts are neighbours in a zone - static routes and BFD between them, no router in the
+     * path - exactly when they share a link network; the BIRD generator names the zone by the third octet
+     * of the service address. Both must agree, or the routes and the rules disagree. And a shared network
+     * is the same link of both hosts (network A is the first link everywhere): the BFD key of the zone is
+     * named after it.
+     */
+    private static void checkZones(List<THost> aRouted) {
+        for (THost left : aRouted) {
+            List<TInterface> leftLinks = links(left);
+            for (THost right : aRouted) {
+                if (left == right) {
+                    continue;
+                }
+                List<TInterface> rightLinks = links(right);
+                boolean sharesNetwork = false;
+                for (int i = 0; i < leftLinks.size(); i++) {
+                    for (int j = 0; j < rightLinks.size(); j++) {
+                        if (Ipv4.networkOf(leftLinks.get(i)).equals(Ipv4.networkOf(rightLinks.get(j)))) {
+                            sharesNetwork = true;
+                            if (i != j) {
+                                throw new IllegalStateException(format("Network %s is link %d of %s (%s) but link %d of %s (%s)."
+                                        + "\nThe links of routed hosts are in one order everywhere - network A first - the BFD key of the zone is named after it."
+                                        , Ipv4.networkOf(leftLinks.get(i)), i + 1, left.name, leftLinks.get(i).name, j + 1, right.name, rightLinks.get(j).name));
+                            }
+                        }
+                    }
+                }
+                boolean sameZone = zoneOf(left) == zoneOf(right);
+                if (sharesNetwork != sameZone) {
+                    throw new IllegalStateException(format("Hosts %s (%s) and %s (%s) %s a link network but %s."
+                            + "\nThe zone of a routed host is the third octet of its service address; neighbours in a zone share its link networks."
+                            , left.name, left.getDefaultIp(), right.name, right.getDefaultIp()
+                            , sharesNetwork ? "share" : "do not share", sameZone ? "are in one zone" : "are in different zones"));
+                }
+            }
+        }
+    }
+
+    /** The zone of a routed host: the third octet of its service address (dummy0 10.116.x.y). */
+    public static int zoneOf(THost aHost) {
+        return (int) ((Ipv4.parse(aHost.getDefaultIp()) >> 8) & 0xFF);
+    }
+
+    private static List<TInterface> links(THost aHost) {
+        List<TInterface> links = new ArrayList<>();
+        for (TInterface iface : aHost.interfaces) {
+            if (Networks.isIpAddress(iface.ip) && !iface.isService() && !iface.isSync()) {
+                links.add(iface);
+            }
+        }
+        return links;
     }
 
     /** A service address belongs to one host only - VRRP addresses shared by a pair are not service addresses. */

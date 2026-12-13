@@ -94,6 +94,25 @@ public class AuditModeTest {
     }
 
     @Test
+    public void anyWhitespaceBeforeTheTargetIsAudited() {
+        assertThat(AuditMode.applyToLine("-A INPUT -s 203.0.113.66 --jump  DROP"),
+                is("-A INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
+        assertThat(AuditMode.applyToLine("-A  INPUT -s 203.0.113.66 -j\tREJECT"),
+                is("-A  INPUT -s 203.0.113.66 -j LOG --log-prefix \"would-drop INPUT: \""));
+    }
+
+    /** A dropping line the rewrite does not understand stops the audit instead of slipping through. */
+    @Test
+    public void anUnknownDroppingSpellingIsRefused() {
+        try {
+            AuditMode.apply("*filter\n-I INPUT 1 -s 203.0.113.66 -j DROP\nCOMMIT\n");
+            throw new AssertionError("expected an IllegalStateException");
+        } catch (IllegalStateException e) {
+            assertThat(e.getMessage(), containsString("Audit mode cannot rewrite a dropping rule, line 2: -I INPUT 1"));
+        }
+    }
+
+    @Test
     public void theLogPrefixFitsIptables() {
         String line = AuditMode.applyToLine("-A src-enp1s0f3.2201-long-name -j DROP");
 

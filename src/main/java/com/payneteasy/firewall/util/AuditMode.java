@@ -21,7 +21,7 @@ public class AuditMode {
 
     private static final Pattern POLICY = Pattern.compile("^(:\\S+\\s+)DROP(\\s.*)$");
     /** The target in either spelling, -j or --jump (customRules are free text). */
-    private static final Pattern RULE   = Pattern.compile("^((?:-A|--append) (\\S+) .*?)(?:-j|--jump) (DROP|REJECT)(\\s.*)?$");
+    private static final Pattern RULE   = Pattern.compile("^((?:-A|--append)\\s+(\\S+)\\s.*?)(?:-j|--jump)\\s+(DROP|REJECT)(\\s.*)?$");
 
     /** A line that still drops, in any spelling - what the audit output must not contain. */
     public static final Pattern DROPPING = Pattern.compile("(^|\\s)(-j|--jump)\\s+(DROP|REJECT)\\b|^:\\S+\\s+DROP\\b");
@@ -37,7 +37,12 @@ public class AuditMode {
             if (i > 0) {
                 sb.append('\n');
             }
-            sb.append(applyToLine(lines[i]));
+            String line = applyToLine(lines[i]);
+            if (DROPPING.matcher(line).find()) {
+                // a spelling the rewrite does not know: refuse rather than hand out "audit" rules that drop
+                throw new IllegalStateException("Audit mode cannot rewrite a dropping rule, line " + (i + 1) + ": " + line);
+            }
+            sb.append(line);
         }
         return sb.toString();
     }

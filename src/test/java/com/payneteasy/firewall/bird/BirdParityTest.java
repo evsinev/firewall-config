@@ -4,6 +4,7 @@ import com.payneteasy.firewall.MainBird;
 import com.payneteasy.firewall.dao.ConfigDaoYaml;
 import com.payneteasy.firewall.testing.TestFixtures;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -66,6 +67,62 @@ public class BirdParityTest {
         assertThat(generated.replaceFirst("  ttl security on;\n", ""), not(is(intendedForServer(reference))));
     }
 
+    /**
+     * The render below drops the macro and computes the keys itself, so the macro must be exactly the one
+     * of the old template: a typo in routing_master_key or another separator would pass the emulation
+     * and break every session against a host still on the old configuration.
+     */
+    @Test
+    public void theKeyMacroIsTheOldOne() throws Exception {
+        String template = TestFixtures.readFile(new File(generate(), "srv-pro-1.conf.j2"));
+
+        assertThat(template, containsString("\n{%- macro key(label, len) -%}{{ ((routing_master_key ~ '|' ~ label) | hash('sha256'))[:len] }}{%- endmacro %}\n\nlog syslog all;\n"));
+    }
+
+    /**
+     * Where ansible is installed, the generated files are rendered by it for real and must equal the
+     * emulation - the emulation is what the parity test relies on. Skipped without ansible-playbook.
+     */
+    @Test
+    public void ansibleRendersLikeTheEmulation() throws Exception {
+        Assume.assumeTrue("ansible-playbook not installed", onPath("ansible-playbook"));
+        File out = generate();
+        File rendered = tmp.newFolder("rendered");
+        File playbook = new File(tmp.getRoot(), "render.yml");
+        java.nio.file.Files.write(playbook.toPath(), ("- hosts: localhost\n  gather_facts: false\n  connection: local\n  tasks:\n"
+                + "    - ansible.builtin.template:\n        src: \"" + out.getPath() + "/{{ item }}.conf.j2\"\n        dest: \"" + rendered.getPath() + "/{{ item }}.conf\"\n"
+                + "      loop: [" + String.join(", ", HOSTS) + "]\n").getBytes(StandardCharsets.UTF_8));
+        ProcessBuilder pb = new ProcessBuilder("ansible-playbook", "-i", "localhost,", playbook.getPath(),
+                "-e", "{\"routing_master_key\": \"" + MASTER_KEY + "\"}")
+                .directory(out).redirectErrorStream(true);
+        Process process = pb.start();
+        String log = new String(readAll(process.getInputStream()), StandardCharsets.UTF_8);
+        assertThat(log, process.waitFor(), is(0));
+        for (String host : HOSTS) {
+            assertThat(host, TestFixtures.readFile(new File(rendered, host + ".conf")),
+                    is(render(TestFixtures.readFile(new File(out, host + ".conf.j2")))));
+        }
+    }
+
+    private static boolean onPath(String aCommand) {
+        for (String dir : System.getenv("PATH").split(File.pathSeparator)) {
+            if (new File(dir, aCommand).canExecute()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] readAll(java.io.InputStream aIn) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = aIn.read(buf)) > 0) {
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
     /** No secret in the generated file: only labels of keys, computed by ansible. */
     @Test
     public void theTemplateHoldsLabelsNotKeys() throws Exception {
@@ -83,7 +140,7 @@ public class BirdParityTest {
 
         assertThat(topology, containsString("\"name\": \"srv-pro-1\",\n    \"zone\": 20,\n    \"service\": \"10.116.20.21\",\n    \"routers\": [\n      \"pfw-1\",\n      \"pfw-2\"\n    ],"));
         assertThat(topology, containsString("\"interface\": \"eth1\",\n        \"address\": \"10.118.20.21\""));
-        assertThat(topology, containsString("\"name\": \"pfw-1\",\n    \"router\": true,"));
+        assertThat(topology, containsString("\"name\": \"pfw-1\",\n    \"router\": true,\n    \"wan\": \"203.0.113.2\",\n    \"vip\": \"203.0.113.4\",\n    \"gw\": \"203.0.113.1\",\n    \"sync\": \"10.117.0.1\","));
     }
 
     @Test

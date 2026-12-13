@@ -86,6 +86,16 @@ public class MainBird implements Callable<Integer> {
                 entry.put("routers", routers);
             } else {
                 entry.put("router", true);
+                for (TInterface iface : host.interfaces) {
+                    if (iface.isSync()) {
+                        entry.put("sync", iface.ip);
+                    }
+                    if (iface.vmac != null) {
+                        entry.put("wan", iface.ip);
+                        entry.put("vip", iface.vips != null && !iface.vips.isEmpty() ? iface.vips.get(0).ip : iface.vip);
+                        entry.put("gw", host.gw);
+                    }
+                }
             }
             List<Map<String, String>> links = new ArrayList<>();
             for (TInterface link : BirdConfigService.links(host)) {
