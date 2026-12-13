@@ -1,0 +1,56 @@
+package com.payneteasy.firewall.util;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Audit mode of the iptables output (-Dfirewall.audit=true): the rule set as generated, but nothing is
+ * dropped - every DROP and REJECT becomes a LOG with the prefix "would-drop &lt;chain&gt;: " and every
+ * chain policy is ACCEPT. Run it on the stand for a while, read the log, then switch to the real rules.
+ *
+ * A line-for-line rewrite of the rendered text, so it covers everything that drops - the template's own
+ * rules, blocked addresses, anti-spoofing chains and customRules alike - and a rule added later to the
+ * template cannot be forgotten here.
+ */
+public class AuditMode {
+
+    public static final String PROPERTY = "firewall.audit";
+
+    /** iptables limits a log prefix to 29 characters. */
+    private static final int MAX_PREFIX = 29;
+
+    private static final Pattern POLICY = Pattern.compile("^(:\\S+\\s+)DROP(\\s.*)$");
+    private static final Pattern RULE   = Pattern.compile("^-A (\\S+) (.*?)-j (DROP|REJECT)(\\s.*)?$");
+
+    public static boolean isEnabled() {
+        return Boolean.parseBoolean(System.getProperty(PROPERTY));
+    }
+
+    public static String apply(String aText) {
+        StringBuilder sb = new StringBuilder(aText.length() + 1024);
+        String[] lines = aText.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) {
+                sb.append('\n');
+            }
+            sb.append(applyToLine(lines[i]));
+        }
+        return sb.toString();
+    }
+
+    static String applyToLine(String aLine) {
+        Matcher policy = POLICY.matcher(aLine);
+        if (policy.matches()) {
+            return policy.group(1) + "ACCEPT" + policy.group(2);
+        }
+        Matcher rule = RULE.matcher(aLine);
+        if (rule.matches()) {
+            String prefix = "would-drop " + rule.group(1);
+            if (prefix.length() > MAX_PREFIX - 2) {
+                prefix = prefix.substring(0, MAX_PREFIX - 2);
+            }
+            return "-A " + rule.group(1) + " " + rule.group(2) + "-j LOG --log-prefix \"" + prefix + ": \"";
+        }
+        return aLine;
+    }
+}

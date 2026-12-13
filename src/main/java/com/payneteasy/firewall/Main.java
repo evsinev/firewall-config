@@ -9,12 +9,15 @@ import com.payneteasy.firewall.service.ConfigurationException;
 import com.payneteasy.firewall.service.IPacketService;
 import com.payneteasy.firewall.service.impl.PacketServiceImpl;
 import com.payneteasy.firewall.service.model.*;
+import com.payneteasy.firewall.util.AuditMode;
 import com.payneteasy.firewall.util.VelocityBuilder;
 
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.io.Writer;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
@@ -84,11 +87,12 @@ public class Main {
         velocity.add("raw-needed"      , rawNeeded);
         velocity.add("router-of-routed", packetService.isRouterOfRoutedHosts(host));
 
-        PrintWriter out = new PrintWriter(new FileWriter(new File(aDir, host)));
-        try {
-            velocity.processTemplate(Main.class.getResource("/iptables.vm"), out);
-        } finally {
-            out.flush();
+        StringWriter rendered = new StringWriter();
+        velocity.processTemplate(Main.class.getResource("/iptables.vm"), rendered);
+        String text = AuditMode.isEnabled() ? AuditMode.apply(rendered.toString()) : rendered.toString();
+
+        try (Writer out = new FileWriter(new File(aDir, host))) {
+            out.write(text);
         }
     }
 
