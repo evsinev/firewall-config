@@ -90,13 +90,24 @@ public class MainBird implements Callable<Integer> {
             } else {
                 entry.put("router", true);
                 for (TInterface iface : host.interfaces) {
-                    if (iface.isSync()) {
-                        entry.put("sync", iface.ip);
-                    }
                     if (iface.vmac != null) {
-                        entry.put("wan", iface.ip);
+                        Map<String, Object> wan = new LinkedHashMap<>();
+                        wan.put("interface", iface.name);
+                        wan.put("address", iface.ip);
+                        wan.put("prefix", Ipv4.prefixLength(iface));
+                        wan.put("vmac", iface.vmac);
+                        entry.put("wan", wan);
                         entry.put("vip", iface.vips != null && !iface.vips.isEmpty() ? iface.vips.get(0).ip : iface.vip);
                         entry.put("gw", host.gw);
+                    }
+                }
+                for (TInterface iface : host.interfaces) {
+                    if (iface.isSync()) {
+                        Map<String, Object> sync = new LinkedHashMap<>();
+                        sync.put("interface", iface.name);
+                        sync.put("address", iface.ip);
+                        sync.put("prefix", Ipv4.prefixLength(iface));
+                        entry.put("sync", sync);
                     }
                 }
             }

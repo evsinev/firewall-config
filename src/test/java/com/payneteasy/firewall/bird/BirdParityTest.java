@@ -140,7 +140,7 @@ public class BirdParityTest {
 
         assertThat(topology, containsString("\"name\": \"srv-pro-1\",\n    \"as\": 65002,\n    \"zone\": 20,\n    \"service\": \"10.116.20.21\",\n    \"routers\": [\n      \"pfw-1\",\n      \"pfw-2\"\n    ],"));
         assertThat(topology, containsString("\"interface\": \"eth1\",\n        \"address\": \"10.118.20.21\",\n        \"prefix\": 24"));
-        assertThat(topology, containsString("\"name\": \"pfw-1\",\n    \"as\": 65001,\n    \"router\": true,\n    \"wan\": \"203.0.113.2\",\n    \"vip\": \"203.0.113.4\",\n    \"gw\": \"203.0.113.1\",\n    \"sync\": \"10.117.0.1\","));
+        assertThat(topology, containsString("\"name\": \"pfw-1\",\n    \"as\": 65001,\n    \"router\": true,\n    \"wan\": {\n      \"interface\": \"eno2\",\n      \"address\": \"203.0.113.2\",\n      \"prefix\": 29,\n      \"vmac\": \"vrrp.17\"\n    },\n    \"vip\": \"203.0.113.4\",\n    \"gw\": \"203.0.113.1\",\n    \"sync\": {\n      \"interface\": \"enp1s0f1\",\n      \"address\": \"10.117.0.1\",\n      \"prefix\": 30\n    },"));
     }
 
     @Test
