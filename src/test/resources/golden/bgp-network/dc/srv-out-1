@@ -165,6 +165,10 @@ COMMIT
 -A OUTPUT -p tcp -m tcp -s 10.116.2.21 -d 0.0.0.0/0 --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A INPUT  -p tcp -m tcp -s 0.0.0.0/0 -d 10.116.2.21 --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
+# http://pfw-1   * --> fw-exporter
+-A OUTPUT -p tcp -m tcp -s 10.116.2.21 -d 203.0.113.2 --dport 9100 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A INPUT  -p tcp -m tcp -s 203.0.113.2 -d 10.116.2.21 --sport 9100 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
 # dns://srv-out-1   * --> dns
 -A OUTPUT -p udp -m udp -s 10.116.2.21 -d 10.116.2.21 --dport 53 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A INPUT  -p udp -m udp -s 10.116.2.21 -d 10.116.2.21 --sport 53 -m state --state RELATED,ESTABLISHED -j ACCEPT

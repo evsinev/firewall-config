@@ -57,3 +57,9 @@ interfaces:
   vlan: 220
 
 services_links: ssh
+
+services:
+# a service of the router itself, scraped by a routed host: the packet arrives over the VLAN of its zone
+- url:    http 9100
+  name:   fw-exporter
+  access: [srv-out-1]

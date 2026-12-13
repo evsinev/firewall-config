@@ -64,17 +64,23 @@ public class PacketServiceImpl implements IPacketService {
 
                     THost sourceHost = access.host;
 
-                    if (filterHosts(sourceHost, middleHost, destinationHost, service)) {
+                    // a router reaches a routed host directly - unless it lost the link and goes through me,
+                    // its pair, over the sync link: then I forward it, from its sync address
+                    TInterface viaSync = findSyncPathThrough(sourceHost, middleHost, destinationHost);
+                    if (viaSync != null && !service.address.equals(destinationHost.getDefaultIp())) {
+                        continue; // iBGP carries the service /32 only: a link address is never reached through the pair
+                    }
+                    if (viaSync == null && filterHosts(sourceHost, middleHost, destinationHost, service)) {
                         continue;
                     }
 
                     Packet packet = new Packet();
-                    packet.source_address = sourceHost.getDefaultIp();
+                    packet.source_address = viaSync != null ? RoutingValidator.findSync(sourceHost).ip : sourceHost.getDefaultIp();
                     packet.source_address_name = sourceHost.name;
                     packet.routed = sourceHost.isRouted() || destinationHost.isRouted();
                     try {
                         // a routed side has no single interface: A, B or the sync link
-                        packet.input_interface = sourceHost.isRouted() ? null : findInterface(middleHost, sourceHost);
+                        packet.input_interface = sourceHost.isRouted() || viaSync != null ? null : findInterface(middleHost, sourceHost);
                     } catch (Exception e) {
                         throw new ConfigurationException("Error creating forward packets for host " + aHostname
                                 + ": couldn't find input interface for service '"
@@ -98,8 +104,12 @@ public class PacketServiceImpl implements IPacketService {
                     packet.app_protocol = service.appProtocol;
                     packet.program = service.program;
 
+                    if(packet.routed) {
+                        setRoutedInterfaces(packet, middleHost, sourceHost, destinationHost, viaSync);
+                    }
+
                     // SNAT
-                    if(isPublicAddress(destinationHost.getDefaultIp()) || destinationHost.external_peer) {
+                    if(viaSync == null && (isPublicAddress(destinationHost.getDefaultIp()) || destinationHost.external_peer)) {
 
                         checkNotNull(service.nat, "Direction %s -> %s:%s wants to use NAT address but no NAT address was found."
                                         + "\n\n    Source host     : %s"
@@ -113,7 +123,7 @@ public class PacketServiceImpl implements IPacketService {
                     }
 
                     // DNAT
-                    if(isPublicAddress(sourceHost.getDefaultIp())) {
+                    if(viaSync == null && isPublicAddress(sourceHost.getDefaultIp())) {
                         if(packet.type!=null) {
                             throw new ConfigurationException(format("Trying to config both SNAT and DNAT with %s(%s) -> %s(%s)", sourceHost.name, sourceHost.getDefaultIp(), destinationHost.name, destinationHost.getDefaultIp()));
                         }
@@ -121,6 +131,7 @@ public class PacketServiceImpl implements IPacketService {
                             throw new ConfigurationException("No nat for service "+service.appProtocol + " at host "+destinationHost.name);
                         }
                         packet.type = "DNAT";
+                        packet.dnat_interface = packet.routed ? " -i " + inboundInterface(findInterfaceObject(middleHost, sourceHost)) : "";
                         packet.destination_nat_address = service.nat.address;
                         packet.destination_nat_port    = service.nat.port;
 
@@ -151,6 +162,62 @@ public class PacketServiceImpl implements IPacketService {
             }
         });
         return ret;
+    }
+
+    /**
+     * aSource is a router of the routed aDestination and aMiddle is its pair: with its own VLAN lost, the
+     * router reaches the /32 learnt over iBGP through aMiddle, from its sync address. Returns aMiddle's
+     * sync interface, or null when this is not such a flow.
+     */
+    private TInterface findSyncPathThrough(THost aSource, THost aMiddle, THost aDestination) {
+        if(!aDestination.isRouted() || !aDestination.routers.contains(aSource.name) || !aDestination.routers.contains(aMiddle.name)) {
+            return null;
+        }
+        THost peer = findSyncPeer(aSource);
+        if(peer == null || !peer.name.equals(aMiddle.name)) {
+            return null;
+        }
+        return RoutingValidator.findSync(aMiddle);
+    }
+
+    /**
+     * Interfaces of a routed packet: none for a routed side, the WAN for an external one (out of the WAN
+     * interface, in over its vmac - the VIP lives there), the sync link for a router's flow through its pair.
+     * Without them "srv -> 0.0.0.0/0:443" would admit every internal :443 as well.
+     */
+    private void setRoutedInterfaces(Packet aPacket, THost aMiddle, THost aSource, THost aDestination, TInterface aViaSync) throws ConfigurationException {
+        StringBuilder forward = new StringBuilder();
+        StringBuilder reply = new StringBuilder();
+        if(aViaSync != null) {
+            forward.append(" -i ").append(aViaSync.name);
+            reply.append(" -o ").append(aViaSync.name);
+        } else if(!aSource.isRouted()) {
+            TInterface outside = findInterfaceObject(aMiddle, aSource);
+            forward.append(" -i ").append(inboundInterface(outside));
+            reply.append(" -o ").append(outside.name);
+        }
+        if(!aDestination.isRouted()) {
+            TInterface outside = findInterfaceObject(aMiddle, aDestination);
+            forward.append(" -o ").append(outside.name);
+            reply.insert(0, " -i " + inboundInterface(outside));
+        }
+        aPacket.forward_interfaces = forward.toString();
+        aPacket.reply_interfaces = reply.toString();
+    }
+
+    /** Packets to the virtual addresses of an interface with use_vmac arrive on the vmac, not on it. */
+    private static String inboundInterface(TInterface aInterface) {
+        return aInterface.vmac != null ? aInterface.vmac : aInterface.name;
+    }
+
+    private TInterface findInterfaceObject(THost aMiddle, THost aConnected) throws ConfigurationException {
+        String name = findInterface(aMiddle, aConnected);
+        for (TInterface iface : aMiddle.interfaces) {
+            if(iface.name.equals(name)) {
+                return iface;
+            }
+        }
+        throw new ConfigurationException("Interface " + name + " not found at host " + aMiddle.name);
     }
 
     private boolean filterHosts(THost sourceHost, THost middleHost, THost destinationHost, ServiceInfo aDestinationService) {
@@ -636,8 +703,10 @@ public class PacketServiceImpl implements IPacketService {
                     }
 
                     packet.destination_address = serviceUrl.address;
-                    // a routed host receives on eth0 or eth1 whatever interface holds the address
-                    packet.routed = targetHost.isRouted();
+                    // a routed host receives on eth0 or eth1 whatever interface holds the address; a router
+                    // receives a routed host's packet over the VLAN of its zone, A or B - not on the interface
+                    // of the address
+                    packet.routed = targetHost.isRouted() || sourceHost.isRouted();
                     packet.input_interface  = packet.routed ? null : serviceInterface;
                     packet.app_protocol = hasText(serviceConfig.name) ? serviceUrl.protocol + ":" + serviceConfig.name : serviceUrl.protocol;
                     packet.protocol = theConfigDao.findProtocol(serviceUrl.protocol).protocol;

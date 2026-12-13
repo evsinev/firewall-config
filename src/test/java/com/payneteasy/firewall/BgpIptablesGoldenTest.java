@@ -74,11 +74,43 @@ public class BgpIptablesGoldenTest {
                 "-A FORWARD -s 10.116.3.21 -d 10.116.20.21 -p tcp -m tcp --dport 8020 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
                 + "-A FORWARD -s 10.116.20.21 -d 10.116.3.21 -p tcp -m tcp --sport 8020 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
         for (String line : pfw1.split("\n")) {
-            if (line.startsWith("-A FORWARD -s 10.116.")) {
+            if (line.matches("-A FORWARD -s 10\\.116\\.\\S+ -d 10\\.116\\..*")) {
                 assertThat(line, not(containsString(" -i ")));
                 assertThat(line, not(containsString(" -o ")));
             }
         }
+    }
+
+    /**
+     * The external side keeps its interface: "srv -> 0.0.0.0/0:443" must not admit every internal :443,
+     * and only what came in from outside - over the vmac, where the VIP lives - is translated by DNAT.
+     */
+    @Test
+    public void flowsWithTheOutsideArePinnedToTheWan() throws Exception {
+        String pfw1 = generate(null).get("pfw-1");
+
+        assertThat(pfw1, containsString(
+                "-A FORWARD -s 10.116.2.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
+                + "-A FORWARD -s 0.0.0.0/0 -d 10.116.2.21 -i vrrp.17 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
+        assertThat(pfw1, containsString(
+                "-A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -i vrrp.17 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
+                + "-A FORWARD -s 10.116.1.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
+        assertThat(pfw1, containsString("-A PREROUTING -i vrrp.17 -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443"));
+        for (String line : pfw1.split("\n")) {
+            if (line.startsWith("-A FORWARD") && line.contains("0.0.0.0/0")) {
+                assertThat(line, anyOf(containsString(" -o eno2 "), containsString(" -i vrrp.17 ")));
+            }
+        }
+    }
+
+    /** A service of the router itself, used by a routed host: by address - the packet comes over A or B. */
+    @Test
+    public void aRouterAcceptsRoutedHostsByDestinationAddress() throws Exception {
+        String pfw1 = generate(null).get("pfw-1");
+
+        assertThat(pfw1, containsString(
+                "-A INPUT  -p tcp -m tcp -s 10.116.2.21 -d 203.0.113.2 --dport 9100 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
+                + "-A OUTPUT -p tcp -m tcp -s 203.0.113.2 -d 10.116.2.21 --sport 9100 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
     }
 
     /** Neighbours in one zone talk directly; the routers have no rule for them. */
@@ -90,13 +122,27 @@ public class BgpIptablesGoldenTest {
         assertThat(pfw1, not(containsString("-s 10.116.20.21 -d 10.116.20.22")));
     }
 
-    /** A router's own traffic to a routed host is direct, never FORWARD on the other router. */
+    /**
+     * A router's own traffic to a routed host is direct - unless it lost the VLAN and goes through its pair:
+     * then the pair forwards it from the sync address, over the sync link only, and to service addresses
+     * only (iBGP carries nothing else).
+     */
     @Test
-    public void noForwardFromARouterToItsHosts() throws Exception {
+    public void aRouterReachesItsHostsThroughThePairOverSync() throws Exception {
+        Map<String, String> generated = generate(null);
+        String pfw2 = generated.get("pfw-2");
+
+        assertThat(pfw2, containsString(
+                "-A FORWARD -s 10.117.0.1 -d 10.116.2.21 -i enp1s0f1 -p tcp -m tcp --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT\n"
+                + "-A FORWARD -s 10.116.2.21 -d 10.117.0.1 -o enp1s0f1 -p tcp -m tcp --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT\n"));
+        assertThat(pfw2, not(containsString("-d 10.117.20.21 -i enp1s0f1")));
         for (String router : new String[]{"pfw-1", "pfw-2"}) {
-            String rules = generate(null).get(router);
-            assertThat(rules, not(containsString("-A FORWARD -s 10.117.0.")));
-            assertThat(rules, not(containsString("-A FORWARD -s 203.0.113.2 ")));
+            for (String line : generated.get(router).split("\n")) {
+                if (line.startsWith("-A FORWARD -s 10.117.0.")) {
+                    assertThat(line, containsString(" -i enp1s0f1 "));
+                }
+                assertThat(line, not(startsWith("-A FORWARD -s 203.0.113.2 ")));
+            }
         }
     }
 
@@ -134,7 +180,7 @@ public class BgpIptablesGoldenTest {
         String pfw1 = generate(null).get("pfw-1");
 
         assertThat(pfw1, containsString("-A POSTROUTING -s 10.116.20.21  -d 198.51.100.20 -p tcp  --dport 8500 -o eno2 -j SNAT --to-source 203.0.113.4"));
-        assertThat(pfw1, containsString("-A PREROUTING -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443"));
+        assertThat(pfw1, containsString("-A PREROUTING -i vrrp.17 -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443"));
     }
 
     /** A zone VLAN admits its network and the service addresses of the hosts linked into it - nothing else. */

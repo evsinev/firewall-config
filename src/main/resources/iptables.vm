@@ -193,10 +193,10 @@ $rule.rule
 # $p.source_address_name -> $p.app_protocol://$p.destination_address_name   $p.source_service $p.source_to_dest_service_sign $p.destination_service
 #if ($p.routed)
 #if ($p.destination_port > 0 )
--A FORWARD -s $p.source_address -d $p.destination_address -p $p.protocol -m $p.protocol --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
--A FORWARD -s $p.destination_address -d $p.source_address -p $p.protocol -m $p.protocol --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s $p.source_address -d $p.destination_address$p.forward_interfaces -p $p.protocol -m $p.protocol --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s $p.destination_address -d $p.source_address$p.reply_interfaces -p $p.protocol -m $p.protocol --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
 #else
--A FORWARD -s $p.source_address -d $p.destination_address -p $p.protocol -j ACCEPT
+-A FORWARD -s $p.source_address -d $p.destination_address$p.forward_interfaces -p $p.protocol -j ACCEPT
 #end
 #else
 #if ($p.destination_port > 0 )
@@ -259,7 +259,11 @@ COMMIT
 
 #elseif($p.type == "DNAT")
 # $p.source_address_name -> $p.app_protocol://$p.destination_address_name     $p.source_service $p.source_to_dest_service_sign $p.destination_service
-#if ($p.destination_port > 0 )
+#if ($p.routed && $p.destination_port > 0 )
+-A PREROUTING$p.dnat_interface -d $p.destination_nat_address -p $p.protocol -m $p.protocol --dport $p.destination_nat_port -j DNAT --to-destination $p.destination_address:$p.destination_port
+#elseif ($p.routed)
+-A PREROUTING$p.dnat_interface -d $p.destination_nat_address -p $p.protocol -j DNAT --to-destination $p.destination_address
+#elseif ($p.destination_port > 0 )
 -A PREROUTING -d $p.destination_nat_address -p $p.protocol -m $p.protocol --dport $p.destination_nat_port -j DNAT --to-destination $p.destination_address:$p.destination_port
 #else
 -A PREROUTING -d $p.destination_nat_address -p $p.protocol -j DNAT --to-destination $p.destination_address

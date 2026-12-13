@@ -19,6 +19,28 @@ public class Packet extends AbstractPacket {
     public int destination_nat_port;
     public String program;
 
+    /**
+     * Interface options of a routed packet, per direction: the external side keeps its interface - out of
+     * the WAN, in over its vmac, where the VIP lives - and a router's own flow through the other router is
+     * pinned to the sync link. A routed side has none: A, B or sync. Empty strings when not set.
+     */
+    public String forward_interfaces = "";
+    public String reply_interfaces   = "";
+    /** " -i vrrp.17" for DNAT of a routed packet: only what came from outside is translated. */
+    public String dnat_interface     = "";
+
+    public String getForward_interfaces() {
+        return forward_interfaces;
+    }
+
+    public String getReply_interfaces() {
+        return reply_interfaces;
+    }
+
+    public String getDnat_interface() {
+        return dnat_interface;
+    }
+
     public String getSource_address_name() {
         return source_address_name;
     }

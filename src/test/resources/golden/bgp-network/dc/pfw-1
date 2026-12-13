@@ -276,6 +276,10 @@ COMMIT
 -A INPUT  -i eno2 -p tcp -m tcp -s 203.0.113.3 --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A OUTPUT -o eno2 -p tcp -m tcp -d 203.0.113.3 --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
+# srv-out-1 -> http:fw-exporter
+-A INPUT  -p tcp -m tcp -s 10.116.2.21 -d 203.0.113.2 --dport 9100 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A OUTPUT -p tcp -m tcp -s 203.0.113.2 -d 10.116.2.21 --sport 9100 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
 
 # Enable ICMP input for all interfaces
 # ICMP errors only for known connections: a forged fragmentation-needed would clamp forwarding
@@ -385,16 +389,24 @@ COMMIT
 # INVALID - a flow seen from one side only: drop quietly, a reset would kill a connection that took another path
 -A FORWARD -m state --state INVALID -j DROP
 # srv-out-1 -> https://internet     
--A FORWARD -s 10.116.2.21 -d 0.0.0.0/0 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
--A FORWARD -s 0.0.0.0/0 -d 10.116.2.21 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.2.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 0.0.0.0/0 -d 10.116.2.21 -i vrrp.17 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # srv-pro-1 -> https://partner-api   * --> partner-api
--A FORWARD -s 10.116.20.21 -d 198.51.100.20 -p tcp -m tcp --dport 8500 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
--A FORWARD -s 198.51.100.20 -d 10.116.20.21 -p tcp -m tcp --sport 8500 -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.20.21 -d 198.51.100.20 -o eno2 -p tcp -m tcp --dport 8500 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 198.51.100.20 -d 10.116.20.21 -i vrrp.17 -p tcp -m tcp --sport 8500 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # srv-pro-2 -> https://partner-api   * --> partner-api
--A FORWARD -s 10.116.20.22 -d 198.51.100.20 -p tcp -m tcp --dport 8500 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
--A FORWARD -s 198.51.100.20 -d 10.116.20.22 -p tcp -m tcp --sport 8500 -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.20.22 -d 198.51.100.20 -o eno2 -p tcp -m tcp --dport 8500 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 198.51.100.20 -d 10.116.20.22 -i vrrp.17 -p tcp -m tcp --sport 8500 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# pfw-2 -> ssh://srv-out-1   * --> ssh
+-A FORWARD -s 10.117.0.2 -d 10.116.2.21 -i enp1s0f1 -p tcp -m tcp --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.2.21 -d 10.117.0.2 -o enp1s0f1 -p tcp -m tcp --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# pfw-2 -> dns://srv-out-1   * --> dns
+-A FORWARD -s 10.117.0.2 -d 10.116.2.21 -i enp1s0f1 -p udp -m udp --dport 53 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.2.21 -d 10.117.0.2 -o enp1s0f1 -p udp -m udp --sport 53 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # srv-pro-1 -> dns://srv-out-1   * --> dns
 -A FORWARD -s 10.116.20.21 -d 10.116.2.21 -p udp -m udp --dport 53 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
@@ -412,17 +424,33 @@ COMMIT
 -A FORWARD -s 10.116.3.21 -d 10.116.2.21 -p udp -m udp --dport 53 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -s 10.116.2.21 -d 10.116.3.21 -p udp -m udp --sport 53 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
+# pfw-2 -> ssh://srv-pro-1   * --> ssh
+-A FORWARD -s 10.117.0.2 -d 10.116.20.21 -i enp1s0f1 -p tcp -m tcp --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.20.21 -d 10.117.0.2 -o enp1s0f1 -p tcp -m tcp --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
 # srv-ui-1 -> http://srv-pro-1   * --> proc
 -A FORWARD -s 10.116.3.21 -d 10.116.20.21 -p tcp -m tcp --dport 8020 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -s 10.116.20.21 -d 10.116.3.21 -p tcp -m tcp --sport 8020 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# pfw-2 -> ssh://srv-pro-2   * --> ssh
+-A FORWARD -s 10.117.0.2 -d 10.116.20.22 -i enp1s0f1 -p tcp -m tcp --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.20.22 -d 10.117.0.2 -o enp1s0f1 -p tcp -m tcp --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # srv-ui-1 -> http://srv-pro-2     
 -A FORWARD -s 10.116.3.21 -d 10.116.20.22 -p tcp -m tcp --dport 8020 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -s 10.116.20.22 -d 10.116.3.21 -p tcp -m tcp --sport 8020 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # internet -> https://srv-pub-1   * --> web-app
--A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
--A FORWARD -s 10.116.1.21 -d 0.0.0.0/0 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 0.0.0.0/0 -d 10.116.1.21 -i vrrp.17 -p tcp -m tcp --dport 443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.1.21 -d 0.0.0.0/0 -o eno2 -p tcp -m tcp --sport 443 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# pfw-2 -> ssh://srv-pub-1   * --> ssh
+-A FORWARD -s 10.117.0.2 -d 10.116.1.21 -i enp1s0f1 -p tcp -m tcp --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.1.21 -d 10.117.0.2 -o enp1s0f1 -p tcp -m tcp --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT
+
+# pfw-2 -> ssh://srv-ui-1   * --> ssh
+-A FORWARD -s 10.117.0.2 -d 10.116.3.21 -i enp1s0f1 -p tcp -m tcp --dport 22 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s 10.116.3.21 -d 10.117.0.2 -o enp1s0f1 -p tcp -m tcp --sport 22 -m state --state RELATED,ESTABLISHED -j ACCEPT
 
 # srv-pub-1 -> https://srv-ui-1   * --> ui
 -A FORWARD -s 10.116.1.21 -d 10.116.3.21 -p tcp -m tcp --dport 8443 -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
@@ -468,7 +496,7 @@ COMMIT
 -A POSTROUTING -s 10.116.20.22  -d 198.51.100.20 -p tcp  --dport 8500 -o eno2 -j SNAT --to-source 203.0.113.4
 
 # internet -> https://srv-pub-1     * --> web-app
--A PREROUTING -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443
+-A PREROUTING -i vrrp.17 -d 203.0.113.4 -p tcp -m tcp --dport 443 -j DNAT --to-destination 10.116.1.21:443
 
 
 COMMIT

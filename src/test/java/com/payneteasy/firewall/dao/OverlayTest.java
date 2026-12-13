@@ -65,6 +65,7 @@ public class OverlayTest {
         for (THost host : dc.listHosts()) {
             assertThat(host.name, dc.theYaml.dump(normalized(host)), is(office.theYaml.dump(normalized(office.getHostByName(host.name)))));
         }
+        assertThat(office.getRouting().toString(), is(dc.getRouting().toString()));
     }
 
     /** The normalization blanks only those fields: undo it and the routers differ. */
