@@ -40,11 +40,20 @@
 #end
 #foreach( $p in $input-packets )
 # $p.source_address_name -> $p.app_protocol
+#if ($p.routed)
+#if ($p.destination_port > 0 )
+-A INPUT  -p $p.protocol -m $p.protocol -s $p.source_address -d $p.destination_address --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A OUTPUT -p $p.protocol -m $p.protocol -s $p.destination_address -d $p.source_address --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
+#else
+-A INPUT  -p $p.protocol -s $p.source_address -d $p.destination_address -j ACCEPT
+#end
+#else
 #if ($p.destination_port > 0 )
 -A INPUT  -i $p.input_interface -p $p.protocol -m $p.protocol -s $p.source_address --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A OUTPUT -o $p.input_interface -p $p.protocol -m $p.protocol -d $p.source_address --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
 #else
 -A INPUT  -i $p.input_interface -p $p.protocol -s $p.source_address -j ACCEPT
+#end
 #end
 
 #end
@@ -78,11 +87,20 @@ $rule.rule
 #
 #foreach( $p in $output-packets )
 # $p.app_protocol://$p.destination_address_name   $p.source_service $p.source_to_dest_service_sign $p.destination_service
+#if ($p.routed)
+#if ($p.destination_port > 0 )
+-A OUTPUT -p $p.protocol -m $p.protocol -s $p.source_address -d $p.destination_address --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A INPUT  -p $p.protocol -m $p.protocol -s $p.destination_address -d $p.source_address --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
+#else
+-A OUTPUT -p $p.protocol -s $p.source_address -d $p.destination_address -j ACCEPT
+#end
+#else
 #if ($p.destination_port > 0 )
 -A OUTPUT -p $p.protocol -m $p.protocol -d $p.destination_address --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A INPUT  -p $p.protocol -m $p.protocol -s $p.destination_address --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
 #else
 -A OUTPUT -p $p.protocol -d $p.destination_address -j ACCEPT
+#end
 #end
 
 #end
@@ -115,11 +133,20 @@ $rule.rule
 #end
 #foreach( $p in $forward-packets )
 # $p.source_address_name -> $p.app_protocol://$p.destination_address_name   $p.source_service $p.source_to_dest_service_sign $p.destination_service
+#if ($p.routed)
+#if ($p.destination_port > 0 )
+-A FORWARD -s $p.source_address -d $p.destination_address -p $p.protocol -m $p.protocol --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
+-A FORWARD -s $p.destination_address -d $p.source_address -p $p.protocol -m $p.protocol --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
+#else
+-A FORWARD -s $p.source_address -d $p.destination_address -p $p.protocol -j ACCEPT
+#end
+#else
 #if ($p.destination_port > 0 )
 -A FORWARD -s $p.source_address -d $p.destination_address -i $p.input_interface -o $p.output_interface -p $p.protocol -m $p.protocol --dport $p.destination_port -m state --state NEW,RELATED,ESTABLISHED -j ACCEPT
 -A FORWARD -s $p.destination_address -d $p.source_address -i $p.output_interface -o $p.input_interface -p $p.protocol -m $p.protocol --sport $p.destination_port -m state --state RELATED,ESTABLISHED -j ACCEPT
 #else
 -A FORWARD -s $p.source_address -d $p.destination_address -i $p.input_interface -o $p.output_interface -p $p.protocol  -j ACCEPT
+#end
 #end
 
 #end

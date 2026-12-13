@@ -97,6 +97,9 @@ public class Networks {
     }
 
     public static boolean hasCommonGateway(THost aLeft, THost aRight) {
+        if(aLeft.gw == null || aRight.gw == null) {
+            return false; // a routed (BGP) host has no gw
+        }
         return hasIpAddress(aLeft.gw, aRight.getAllIpAddresses())
                 || hasIpAddress(aRight.gw, aLeft.getAllIpAddresses());
     }

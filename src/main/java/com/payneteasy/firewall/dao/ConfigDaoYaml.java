@@ -417,6 +417,9 @@ public class ConfigDaoYaml implements IConfigDao {
     public List<HostInterface> findHostInterfacesByGw(List<TInterface> aInterfaces) {
         List<HostInterface> ret = new ArrayList<>();
         for (THost host : theHosts) {
+            if(host.isRouted()) {
+                continue; // no gw: its routers are listed by name
+            }
             for (TInterface iface : aInterfaces) {
                 if(host.gw.equals(iface.ip) || host.gw.equals(iface.vip)) {
                     // find interface
@@ -435,6 +438,9 @@ public class ConfigDaoYaml implements IConfigDao {
     public List<THost> findHostByGw(List<TInterface> aInterfaces) {
         List<THost> ret = new ArrayList<THost>();
         for (THost host : theHosts) {
+            if(host.isRouted()) {
+                continue; // no gw: PacketServiceImpl finds the hosts a router routes for by routers:
+            }
             for (TInterface iface : aInterfaces) {
                 if(Strings.isEmpty(host.gw)) {
                     throw new IllegalStateException("No gateway for host "+host.name);
