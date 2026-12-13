@@ -15,6 +15,7 @@ import java.io.Reader;
 import java.io.Writer;
 import java.util.*;
 
+import com.payneteasy.firewall.util.Ipv4;
 import com.payneteasy.firewall.util.Networks;
 import com.payneteasy.firewall.util.Strings;
 import com.payneteasy.firewall.util.Yamls;
@@ -28,9 +29,23 @@ import static java.lang.String.format;
  */
 public class ConfigDaoYaml implements IConfigDao {
 
+    /** The overlay comes from -Dfirewall.overlay=<name>, so every generator honours it without a new argument. */
     public ConfigDaoYaml(File aDir) throws IOException {
+        this(aDir, System.getProperty(OVERLAY_PROPERTY));
+    }
+
+    /**
+     * @param aOverlay null, or the name of a directory under overlays/: its files replace the files with
+     *                 the same relative path (the office stand replaces the routers' WAN this way)
+     */
+    public ConfigDaoYaml(File aDir, String aOverlay) throws IOException {
         if(!aDir.exists()) {
             throw new IllegalStateException("Config dir " + aDir.getAbsolutePath() + " is not exists");
+        }
+        theOverlayDir = Strings.isEmpty(aOverlay) ? null : new File(new File(aDir, "overlays"), aOverlay);
+        if(theOverlayDir != null && !theOverlayDir.isDirectory()) {
+            throw new IllegalStateException("Overlay '" + aOverlay + "' not found: " + theOverlayDir.getAbsolutePath()
+                    + " is not a directory.\nOverlays live under overlays/<name>/ of the config dir.");
         }
 
         final DumperOptions dumperOptions = new DumperOptions();
@@ -39,7 +54,9 @@ public class ConfigDaoYaml implements IConfigDao {
         theDir = aDir;
 
         theHosts = new ArrayList<THost>();
+        checkOverlayReplacesOnlyExistingFiles(aDir);
         loadHosts(theHosts, new File(aDir, "hosts"));
+        resolveGatewayNames(theHosts);
         processServicesLinks(theHosts);
 
         theMap = createMap(theHosts);
@@ -48,7 +65,86 @@ public class ConfigDaoYaml implements IConfigDao {
         loadPagesHistory(new File(aDir, "pages_history.yml"));
         
         theProtocolsMap = new HashMap<String, TProtocol>();
-        theProtocols = loadProtocols(new File(aDir, "protocols.yml"));
+        theProtocols = loadProtocols(overlaid(new File(aDir, "protocols.yml")));
+
+        theRouting = loadRouting(overlaid(new File(aDir, "routing.yml")));
+        RoutingValidator.validate(theHosts, theMap, theRouting);
+    }
+
+    /** The file of the overlay with the same path relative to the config dir, if there is one. */
+    private File overlaid(File aFile) {
+        if(theOverlayDir == null) {
+            return aFile;
+        }
+        String relative = theDir.toPath().relativize(aFile.toPath()).toString();
+        File replacement = new File(theOverlayDir, relative);
+        return replacement.isFile() ? replacement : aFile;
+    }
+
+    /**
+     * An overlay replaces host files and routing.yml only. protocols.yml or networks.yml in an overlay would
+     * change every rule of the stand unnoticed, and pages_history.yml is the wiki cache of the base. An
+     * overlay file without a base file would add a host only on one stand - a typo in a path, most likely.
+     */
+    private void checkOverlayReplacesOnlyExistingFiles(File aDir) throws IOException {
+        if(theOverlayDir == null) {
+            return;
+        }
+        java.nio.file.Path overlayRoot = theOverlayDir.toPath();
+        try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(overlayRoot)) {
+            for (java.nio.file.Path path : (Iterable<java.nio.file.Path>) paths.sorted()::iterator) {
+                if(!java.nio.file.Files.isRegularFile(path)) {
+                    continue;
+                }
+                String relative = overlayRoot.relativize(path).toString();
+                if(!relative.startsWith("hosts" + File.separator) && !relative.equals("routing.yml")) {
+                    throw new IllegalStateException("Overlay file " + path + " is not allowed: an overlay replaces only"
+                            + " hosts/**.yml and routing.yml.");
+                }
+                if(!new File(aDir, relative).isFile()) {
+                    throw new IllegalStateException("Overlay file " + path + " replaces nothing: there is no "
+                            + relative + " in " + aDir.getAbsolutePath()
+                            + ".\nAn overlay only replaces files of the description; add the file to the description first.");
+                }
+            }
+        }
+    }
+
+    /**
+     * gw may name a virtual address (vips names) instead of the address itself, so external hosts need no
+     * copy in an overlay that changes the VIP. Resolved once, at load time: everything downstream compares
+     * gw with interface addresses.
+     */
+    private void resolveGatewayNames(List<THost> aHosts) {
+        for (THost host : aHosts) {
+            if(Strings.isEmpty(host.gw) || Ipv4.isAddress(host.gw)) {
+                continue;
+            }
+            try {
+                host.gw = resolveDns(host.gw);
+            } catch (ConfigurationException e) {
+                throw new IllegalStateException("Could not resolve gw '" + host.gw + "' of host " + host.name + ": " + e.getMessage(), e);
+            }
+        }
+    }
+
+    /** routing.yml is optional: only a description with routed (BGP) hosts needs it. */
+    private TRouting loadRouting(File aFile) throws IOException {
+        if (!aFile.exists()) {
+            return null;
+        }
+        try (Reader in = Files.newReader(aFile, Charsets.UTF_8)) {
+            TRouting routing = theYaml.loadAs(in, TRouting.class);
+            if (routing == null) {
+                throw new IllegalStateException("routing.yml is empty: " + aFile.getAbsolutePath());
+            }
+            return routing;
+        }
+    }
+
+    @Override
+    public TRouting getRouting() {
+        return theRouting;
     }
 
     @Override
@@ -221,13 +317,17 @@ public class ConfigDaoYaml implements IConfigDao {
                 loadHosts(aList, entry);
             } else if(entry.isFile()) {
                 THost host = loadHost(entry);
+                if(overlaid(entry) != entry) {
+                    checkOverlayKeepsInterfaces(entry, host);
+                }
                 aList.add(host);
             }
         }
     }
 
     private THost loadHost(File aFile) throws IOException {
-        FileReader in = new FileReader(aFile);
+        File source = overlaid(aFile);
+        FileReader in = new FileReader(source);
         try {
 
             THost host = theYaml.loadAs(in, THost.class);
@@ -240,6 +340,38 @@ public class ConfigDaoYaml implements IConfigDao {
         } finally {
             in.close();
         }
+    }
+
+    /**
+     * An overlaid host keeps the interface names of its base file: a VLAN added to the description and
+     * forgotten in the overlay would silently vanish from the stand.
+     */
+    private void checkOverlayKeepsInterfaces(File aBaseFile, THost aOverlaid) throws IOException {
+        THost base;
+        try (FileReader in = new FileReader(aBaseFile)) {
+            base = theYaml.loadAs(in, THost.class);
+        }
+        Set<String> baseNames = interfaceNames(base);
+        Set<String> overlayNames = interfaceNames(aOverlaid);
+        if(!baseNames.equals(overlayNames)) {
+            Set<String> missing = new TreeSet<>(baseNames);
+            missing.removeAll(overlayNames);
+            Set<String> extra = new TreeSet<>(overlayNames);
+            extra.removeAll(baseNames);
+            throw new IllegalStateException("Overlay of host " + aOverlaid.name + " has other interfaces than "
+                    + aBaseFile + ".\n    missing in the overlay: " + missing + "\n    only in the overlay   : " + extra
+                    + "\nAn overlay may change addresses, not the set of interfaces.");
+        }
+    }
+
+    private static Set<String> interfaceNames(THost aHost) {
+        Set<String> names = new TreeSet<>();
+        if(aHost.interfaces != null) {
+            for (TInterface iface : aHost.interfaces) {
+                names.add(iface.name);
+            }
+        }
+        return names;
     }
 
     @Override
@@ -294,6 +426,9 @@ public class ConfigDaoYaml implements IConfigDao {
     public List<HostInterface> findHostInterfacesByGw(List<TInterface> aInterfaces) {
         List<HostInterface> ret = new ArrayList<>();
         for (THost host : theHosts) {
+            if(host.isRouted()) {
+                continue; // no gw: its routers are listed by name
+            }
             for (TInterface iface : aInterfaces) {
                 if(host.gw.equals(iface.ip) || host.gw.equals(iface.vip)) {
                     // find interface
@@ -312,6 +447,9 @@ public class ConfigDaoYaml implements IConfigDao {
     public List<THost> findHostByGw(List<TInterface> aInterfaces) {
         List<THost> ret = new ArrayList<THost>();
         for (THost host : theHosts) {
+            if(host.isRouted()) {
+                continue; // no gw: PacketServiceImpl finds the hosts a router routes for by routers:
+            }
             for (TInterface iface : aInterfaces) {
                 if(Strings.isEmpty(host.gw)) {
                     throw new IllegalStateException("No gateway for host "+host.name);
@@ -390,7 +528,7 @@ public class ConfigDaoYaml implements IConfigDao {
     @Override
     public Map<String, String> listNetworksNames() {
 
-        final File file = new File(theDir, "networks.yml");
+        final File file = overlaid(new File(theDir, "networks.yml"));
         try {
             TNetworks networks = theYaml.loadAs(new FileReader(file), TNetworks.class);
             return networks.networks;
@@ -410,4 +548,8 @@ public class ConfigDaoYaml implements IConfigDao {
     public final Map<String, TPageHistory> thePagesHistoryMap;
     public final TProtocols theProtocols;
     public final Map<String, TProtocol> theProtocolsMap;
+    public final TRouting theRouting;
+    public final File theOverlayDir;
+
+    public static final String OVERLAY_PROPERTY = "firewall.overlay";
 }

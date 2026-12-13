@@ -7,6 +7,8 @@ import com.payneteasy.firewall.dao.model.*;
 import com.payneteasy.firewall.service.ConfigurationException;
 import com.payneteasy.firewall.service.IPacketService;
 import com.payneteasy.firewall.service.model.*;
+import com.payneteasy.firewall.dao.RoutingValidator;
+import com.payneteasy.firewall.util.Ipv4;
 import com.payneteasy.firewall.util.Networks;
 import com.payneteasy.firewall.util.Strings;
 import com.payneteasy.firewall.util.Yamls;
@@ -42,8 +44,9 @@ public class PacketServiceImpl implements IPacketService {
         List<Packet> ret = new ArrayList<Packet>();
         THost middleHost = theConfigDao.getHostByName(aHostname);
 
-        // find all connected hosts by gw
+        // find all connected hosts by gw, and the routed (BGP) hosts that list me as their router
         List<THost> destinations = theConfigDao.findHostByGw(middleHost.interfaces);
+        destinations.addAll(findRoutedHostsOf(middleHost));
         for (THost destinationHost : destinations) {
             // list services
             for (TService serviceConfig : destinationHost.services) {
@@ -61,15 +64,23 @@ public class PacketServiceImpl implements IPacketService {
 
                     THost sourceHost = access.host;
 
-                    if (filterHosts(sourceHost, middleHost, destinationHost, service)) {
+                    // a router reaches a routed host directly - unless it lost the link and goes through me,
+                    // its pair, over the sync link: then I forward it, from its sync address
+                    TInterface viaSync = findSyncPathThrough(sourceHost, middleHost, destinationHost);
+                    if (viaSync != null && !service.address.equals(destinationHost.getDefaultIp())) {
+                        continue; // iBGP carries the service /32 only: a link address is never reached through the pair
+                    }
+                    if (viaSync == null && filterHosts(sourceHost, middleHost, destinationHost, service)) {
                         continue;
                     }
 
                     Packet packet = new Packet();
-                    packet.source_address = sourceHost.getDefaultIp();
+                    packet.source_address = viaSync != null ? RoutingValidator.findSync(sourceHost).ip : sourceHost.getDefaultIp();
                     packet.source_address_name = sourceHost.name;
+                    packet.routed = sourceHost.isRouted() || destinationHost.isRouted();
                     try {
-                        packet.input_interface = findInterface(middleHost, sourceHost);
+                        // a routed side has no single interface: A, B or the sync link
+                        packet.input_interface = sourceHost.isRouted() || viaSync != null ? null : findInterface(middleHost, sourceHost);
                     } catch (Exception e) {
                         throw new ConfigurationException("Error creating forward packets for host " + aHostname
                                 + ": couldn't find input interface for service '"
@@ -82,7 +93,7 @@ public class PacketServiceImpl implements IPacketService {
                     packet.destination_address = service.address;
                     packet.destination_address_name = destinationHost.name;
                     packet.destination_port = service.port;
-                    packet.output_interface = findInterface(middleHost, destinationHost);
+                    packet.output_interface = destinationHost.isRouted() ? null : findInterface(middleHost, destinationHost);
                     packet.serviceJustification = service.justification;
                     packet.serviceDescription = service.description;
 
@@ -93,8 +104,12 @@ public class PacketServiceImpl implements IPacketService {
                     packet.app_protocol = service.appProtocol;
                     packet.program = service.program;
 
+                    if(packet.routed) {
+                        setRoutedInterfaces(packet, middleHost, sourceHost, destinationHost, viaSync);
+                    }
+
                     // SNAT
-                    if(isPublicAddress(destinationHost.getDefaultIp()) || destinationHost.external_peer) {
+                    if(viaSync == null && (isPublicAddress(destinationHost.getDefaultIp()) || destinationHost.external_peer)) {
 
                         checkNotNull(service.nat, "Direction %s -> %s:%s wants to use NAT address but no NAT address was found."
                                         + "\n\n    Source host     : %s"
@@ -108,7 +123,7 @@ public class PacketServiceImpl implements IPacketService {
                     }
 
                     // DNAT
-                    if(isPublicAddress(sourceHost.getDefaultIp())) {
+                    if(viaSync == null && isPublicAddress(sourceHost.getDefaultIp())) {
                         if(packet.type!=null) {
                             throw new ConfigurationException(format("Trying to config both SNAT and DNAT with %s(%s) -> %s(%s)", sourceHost.name, sourceHost.getDefaultIp(), destinationHost.name, destinationHost.getDefaultIp()));
                         }
@@ -116,15 +131,20 @@ public class PacketServiceImpl implements IPacketService {
                             throw new ConfigurationException("No nat for service "+service.appProtocol + " at host "+destinationHost.name);
                         }
                         packet.type = "DNAT";
+                        packet.dnat_interface = packet.routed ? " -i " + inboundInterface(findInterfaceObject(middleHost, sourceHost)) : "";
                         packet.destination_nat_address = service.nat.address;
                         packet.destination_nat_port    = service.nat.port;
+                        if(packet.routed) {
+                            packet.dnat_origin = " -m conntrack --ctorigdst " + service.nat.address
+                                    + (service.port > 0 ? " --ctorigdstport " + service.nat.port : "");
+                        }
 
                     }
 
 
                     // checks
                     // not same interface
-                    if(packet.input_interface.equals(packet.output_interface)) continue;
+                    if(!packet.routed && packet.input_interface.equals(packet.output_interface)) continue;
 
                     packet.source_service = access.serviceName;
                     packet.destination_service = serviceConfig.name;
@@ -148,7 +168,67 @@ public class PacketServiceImpl implements IPacketService {
         return ret;
     }
 
+    /**
+     * aSource is a router of the routed aDestination and aMiddle is its pair: with its own VLAN lost, the
+     * router reaches the /32 learnt over iBGP through aMiddle, from its sync address. Returns aMiddle's
+     * sync interface, or null when this is not such a flow.
+     */
+    private TInterface findSyncPathThrough(THost aSource, THost aMiddle, THost aDestination) {
+        if(!aDestination.isRouted() || !aDestination.routers.contains(aSource.name) || !aDestination.routers.contains(aMiddle.name)) {
+            return null;
+        }
+        THost peer = findSyncPeer(aSource);
+        if(peer == null || !peer.name.equals(aMiddle.name)) {
+            return null;
+        }
+        return RoutingValidator.findSync(aMiddle);
+    }
+
+    /**
+     * Interfaces of a routed packet: none for a routed side, the WAN for an external one (out of the WAN
+     * interface, in over its vmac - the VIP lives there), the sync link for a router's flow through its pair.
+     * Without them "srv -> 0.0.0.0/0:443" would admit every internal :443 as well.
+     */
+    private void setRoutedInterfaces(Packet aPacket, THost aMiddle, THost aSource, THost aDestination, TInterface aViaSync) throws ConfigurationException {
+        StringBuilder forward = new StringBuilder();
+        StringBuilder reply = new StringBuilder();
+        if(aViaSync != null) {
+            forward.append(" -i ").append(aViaSync.name);
+            reply.append(" -o ").append(aViaSync.name);
+        } else if(!aSource.isRouted()) {
+            TInterface outside = findInterfaceObject(aMiddle, aSource);
+            forward.append(" -i ").append(inboundInterface(outside));
+            reply.append(" -o ").append(outside.name);
+        }
+        if(!aDestination.isRouted()) {
+            TInterface outside = findInterfaceObject(aMiddle, aDestination);
+            forward.append(" -o ").append(outside.name);
+            reply.insert(0, " -i " + inboundInterface(outside));
+        }
+        aPacket.forward_interfaces = forward.toString();
+        aPacket.reply_interfaces = reply.toString();
+    }
+
+    /** Packets to the virtual addresses of an interface with use_vmac arrive on the vmac, not on it. */
+    private static String inboundInterface(TInterface aInterface) {
+        return aInterface.vmac != null ? aInterface.vmac : aInterface.name;
+    }
+
+    private TInterface findInterfaceObject(THost aMiddle, THost aConnected) throws ConfigurationException {
+        String name = findInterface(aMiddle, aConnected);
+        for (TInterface iface : aMiddle.interfaces) {
+            if(iface.name.equals(name)) {
+                return iface;
+            }
+        }
+        throw new ConfigurationException("Interface " + name + " not found at host " + aMiddle.name);
+    }
+
     private boolean filterHosts(THost sourceHost, THost middleHost, THost destinationHost, ServiceInfo aDestinationService) {
+        if(sourceHost.isRouted() || destinationHost.isRouted()) {
+            return filterRoutedHosts(sourceHost, middleHost, destinationHost);
+        }
+
         // skip access for the same host
         if(middleHost.name.equals(sourceHost.name)) {
             return true;
@@ -173,6 +253,361 @@ public class PacketServiceImpl implements IPacketService {
         }
 
         return false;
+    }
+
+    /**
+     * Which flows with a routed (BGP) side do not cross this router. Explicit, instead of the "same /24
+     * as the service address" string test: two routed hosts are neighbours when they share a link
+     * network, whatever their service addresses look like.
+     */
+    private boolean filterRoutedHosts(THost aSource, THost aMiddle, THost aDestination) {
+        if(aMiddle.name.equals(aSource.name) || aSource.name.equals(aDestination.name)) {
+            return true;
+        }
+        // a routed host reaches everything through its own routers only
+        if(aSource.isRouted() && !aSource.routers.contains(aMiddle.name)) {
+            return true;
+        }
+        if(aDestination.isRouted() && !aDestination.routers.contains(aMiddle.name)) {
+            return true;
+        }
+        // a router talks to the hosts it routes for directly, over the shared link network
+        if(aDestination.isRouted() && aDestination.routers.contains(aSource.name)) {
+            return true;
+        }
+        if(aSource.isRouted() && aSource.routers.contains(aDestination.name)) {
+            return true;
+        }
+        // neighbours in one zone: static routes and BFD between them, the router is not in the path
+        return aSource.isRouted() && aDestination.isRouted() && shareLinkNetwork(aSource, aDestination);
+    }
+
+    private static boolean shareLinkNetwork(THost aLeft, THost aRight) {
+        for (TInterface link : linkInterfaces(aLeft)) {
+            for (TInterface other : linkInterfaces(aRight)) {
+                if(RoutingValidator.sameLinkNetwork(link, other)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Interfaces with a real address that are neither the service address nor the sync link. */
+    private static List<TInterface> linkInterfaces(THost aHost) {
+        List<TInterface> links = new ArrayList<>();
+        for (TInterface iface : aHost.interfaces) {
+            if(Networks.isIpAddress(iface.ip) && !iface.isService() && !iface.isSync()) {
+                links.add(iface);
+            }
+        }
+        return links;
+    }
+
+    private List<THost> findRoutedHostsOf(THost aRouter) {
+        List<THost> hosts = new ArrayList<>();
+        for (THost host : theConfigDao.listHosts()) {
+            if(host.isRouted() && host.routers.contains(aRouter.name)) {
+                hosts.add(host);
+            }
+        }
+        return hosts;
+    }
+
+    private boolean isRouter(THost aHost) {
+        for (THost host : theConfigDao.listHosts()) {
+            if(host.isRouted() && host.routers.contains(aHost.name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The addresses aSource sends from to reach aAddress of aDestination, chosen as the kernel would, or
+     * null when neither side is routed - then the old findAddress heuristic applies, unchanged.
+     *
+     * A routed host: the link address when aAddress is in one of its link networks (a connected route,
+     * krt_prefsrc does not apply), otherwise its service address (BIRD installs every route with
+     * krt_prefsrc = dummy0). A router towards a routed host: the connected address if there is one,
+     * otherwise its addresses in the networks of the destination's links - the /32 is learnt over A or B -
+     * and its sync address, for the path through the other router.
+     */
+    private List<String> findRoutedSourceAddresses(THost aSource, THost aDestination, String aAddress) {
+        if(aSource.isRouted()) {
+            for (TInterface link : linkInterfaces(aSource)) {
+                if(Ipv4.inInterfaceNetwork(aAddress, link)) {
+                    return Collections.singletonList(link.ip);
+                }
+            }
+            return Collections.singletonList(aSource.getDefaultIp());
+        }
+        if(aDestination == null || !aDestination.isRouted() || !isRouter(aSource)) {
+            return null;
+        }
+        for (TInterface iface : aSource.interfaces) {
+            if(Networks.isIpAddress(iface.ip) && !iface.isService() && Ipv4.inInterfaceNetwork(aAddress, iface)) {
+                return Collections.singletonList(iface.ip);
+            }
+        }
+        Set<String> addresses = new TreeSet<>(new Comparator<String>() {
+            @Override
+            public int compare(String aLeft, String aRight) {
+                return Long.compare(Ipv4.parse(aLeft), Ipv4.parse(aRight));
+            }
+        });
+        for (TInterface link : linkInterfaces(aDestination)) {
+            TInterface mine = RoutingValidator.findInterfaceInNetwork(aSource, link);
+            if(mine != null) {
+                addresses.add(mine.ip);
+            }
+        }
+        TInterface sync = RoutingValidator.findSync(aSource);
+        if(sync != null) {
+            addresses.add(sync.ip);
+        }
+        return new ArrayList<>(addresses);
+    }
+
+    @Override
+    public boolean isRouterOfRoutedHosts(String aHostname) {
+        return isRouter(theConfigDao.getHostByName(aHostname));
+    }
+
+    @Override
+    public List<RoutingRule> getRoutingRules(String aHostname) {
+        List<RoutingRule> rules = new ArrayList<>();
+        TRouting routing = theConfigDao.getRouting();
+        if(routing == null) {
+            return rules;
+        }
+        THost host = theConfigDao.getHostByName(aHostname);
+
+        if(host.isRouted()) {
+            // eBGP with each router over every link: the host opens the connection, the router is passive
+            for (String routerName : host.routers) {
+                THost router = theConfigDao.getHostByName(routerName);
+                for (TInterface link : linkInterfaces(host)) {
+                    TInterface theirs = RoutingValidator.findInterfaceInNetwork(router, link);
+                    addBgpClient(rules, "bgp " + router.name, link.name, link.ip, theirs.ip);
+                    addBfd(rules, "bfd " + router.name, link.name, link.ip, theirs.ip);
+                }
+            }
+            // neighbours in the zone: static routes guarded by BFD over every shared network
+            for (THost other : theConfigDao.listHosts()) {
+                if(!other.isRouted() || other.name.equals(host.name)) {
+                    continue;
+                }
+                for (TInterface link : linkInterfaces(host)) {
+                    TInterface theirs = RoutingValidator.findInterfaceInNetwork(other, link);
+                    if(theirs != null) {
+                        addBfd(rules, "bfd " + other.name, link.name, link.ip, theirs.ip);
+                    }
+                }
+            }
+        }
+
+        for (THost routed : findRoutedHostsOf(host)) {
+            for (TInterface link : linkInterfaces(routed)) {
+                TInterface mine = RoutingValidator.findInterfaceInNetwork(host, link);
+                addBgpServer(rules, "bgp " + routed.name, mine.name, mine.ip, link.ip);
+                addBfd(rules, "bfd " + routed.name, mine.name, mine.ip, link.ip);
+            }
+        }
+
+        THost peer = findSyncPeer(host);
+        if(peer != null) {
+            TInterface sync = RoutingValidator.findSync(host);
+            TInterface peerSync = RoutingValidator.findSync(peer);
+            // iBGP: both routers open the connection
+            addBgpClient(rules, "ibgp " + peer.name, sync.name, sync.ip, peerSync.ip);
+            addBgpServer(rules, "ibgp " + peer.name, sync.name, sync.ip, peerSync.ip);
+            addBfd(rules, "bfd " + peer.name, sync.name, sync.ip, peerSync.ip);
+            // conntrackd: ordinary UDP with TTL 64, tracked
+            rules.add(RoutingRule.out("conntrackd " + peer.name, sync.name, sync.ip, peerSync.ip, "udp", RoutingRule.EPHEMERAL_PORTS, "3780"));
+            rules.add(RoutingRule.in ("conntrackd " + peer.name, sync.name, peerSync.ip, sync.ip, "udp", RoutingRule.EPHEMERAL_PORTS, "3780"));
+            if(peer.name.equals(routing.install_server)) {
+                // the other router installs packages from the installation server over the sync link
+                rules.add(RoutingRule.out("install http " + peer.name, sync.name, sync.ip, peerSync.ip, "tcp", null, "80").state("NEW,RELATED,ESTABLISHED"));
+                rules.add(RoutingRule.in ("install http " + peer.name, sync.name, peerSync.ip, sync.ip, "tcp", "80", null).state("RELATED,ESTABLISHED"));
+            }
+            if(host.name.equals(routing.install_server)) {
+                rules.add(RoutingRule.in ("install http " + peer.name, sync.name, peerSync.ip, sync.ip, "tcp", null, "80").state("NEW,RELATED,ESTABLISHED"));
+                rules.add(RoutingRule.out("install http " + peer.name, sync.name, sync.ip, peerSync.ip, "tcp", "80", null).state("RELATED,ESTABLISHED"));
+            }
+        }
+
+        if(isRouter(host)) {
+            addVrrp(rules, host);
+        }
+
+        if(host.name.equals(routing.install_server)) {
+            for (TInterface iface : findInstallInterfaces(host)) {
+                addInstall(rules, iface);
+            }
+        }
+        return rules;
+    }
+
+    @Override
+    public List<SourceFilter> getSourceFilters(String aHostname) {
+        List<SourceFilter> filters = new ArrayList<>();
+        TRouting routing = theConfigDao.getRouting();
+        THost host = theConfigDao.getHostByName(aHostname);
+        if(routing == null || !isRouter(host)) {
+            return filters;
+        }
+        List<TInterface> install = host.name.equals(routing.install_server) ? findInstallInterfaces(host) : Collections.<TInterface>emptyList();
+        SourceFilter outside = new SourceFilter();
+        outside.name = "src-outside";
+        outside.denied.addAll(routing.internal_nets);
+
+        for (TInterface iface : host.interfaces) {
+            if(!Networks.isIpAddress(iface.ip) || iface.isSync() || iface.isService()) {
+                continue;
+            }
+            Set<String> services = new TreeSet<>(new Comparator<String>() {
+                @Override
+                public int compare(String aLeft, String aRight) {
+                    return Long.compare(Ipv4.parse(aLeft), Ipv4.parse(aRight));
+                }
+            });
+            for (THost routed : findRoutedHostsOf(host)) {
+                for (TInterface link : linkInterfaces(routed)) {
+                    if(RoutingValidator.findInterfaceInNetwork(host, link) == iface) {
+                        services.add(routed.getDefaultIp());
+                    }
+                }
+            }
+            if(services.isEmpty()) {
+                outside.interfaces.add(iface.name);
+                if(iface.vmac != null) {
+                    outside.interfaces.add(iface.vmac);
+                }
+                continue;
+            }
+            SourceFilter filter = new SourceFilter();
+            filter.name = "src-" + iface.name;
+            filter.interfaces.add(iface.name);
+            filter.allowed.add(Ipv4.networkOf(iface));
+            for (String service : services) {
+                filter.allowed.add(service + "/32");
+            }
+            filter.dhcp = install.contains(iface);
+            filters.add(filter);
+        }
+        if(!outside.interfaces.isEmpty()) {
+            filters.add(outside);
+        }
+        return filters;
+    }
+
+    private static void addBgpClient(List<RoutingRule> aRules, String aComment, String aInterface, String aMine, String aPeer) {
+        aRules.add(RoutingRule.out(aComment, aInterface, aMine, aPeer, "tcp", RoutingRule.EPHEMERAL_PORTS, "179").notrack());
+        aRules.add(RoutingRule.in (aComment, aInterface, aPeer, aMine, "tcp", "179", RoutingRule.EPHEMERAL_PORTS).notrack().ttl255());
+    }
+
+    private static void addBgpServer(List<RoutingRule> aRules, String aComment, String aInterface, String aMine, String aPeer) {
+        aRules.add(RoutingRule.in (aComment, aInterface, aPeer, aMine, "tcp", RoutingRule.EPHEMERAL_PORTS, "179").notrack().ttl255());
+        aRules.add(RoutingRule.out(aComment, aInterface, aMine, aPeer, "tcp", "179", RoutingRule.EPHEMERAL_PORTS).notrack());
+    }
+
+    /** BFD control packets go both ways to 3784, each side from an ephemeral port (measured on BIRD 3.4.1). */
+    private static void addBfd(List<RoutingRule> aRules, String aComment, String aInterface, String aMine, String aPeer) {
+        aRules.add(RoutingRule.out(aComment, aInterface, aMine, aPeer, "udp", RoutingRule.EPHEMERAL_PORTS, "3784").notrack());
+        aRules.add(RoutingRule.in (aComment, aInterface, aPeer, aMine, "udp", RoutingRule.EPHEMERAL_PORTS, "3784").notrack().ttl255());
+    }
+
+    /** VRRP advertisements to 224.0.0.18 from the real address of the pair's interface, sent from the base interface. */
+    private void addVrrp(List<RoutingRule> aRules, THost aHost) {
+        for (TInterface iface : aHost.interfaces) {
+            Set<String> peers = new TreeSet<>();
+            for (String virtual : virtualAddresses(iface)) {
+                for (THost other : theConfigDao.listHosts()) {
+                    if(other.name.equals(aHost.name)) {
+                        continue;
+                    }
+                    for (TInterface otherIface : other.interfaces) {
+                        if(virtualAddresses(otherIface).contains(virtual)) {
+                            peers.add(other.name + " " + otherIface.ip);
+                        }
+                    }
+                }
+            }
+            for (String peer : peers) {
+                String[] nameAndAddress = peer.split(" ");
+                aRules.add(RoutingRule.out("vrrp " + nameAndAddress[0], iface.name, iface.ip, "224.0.0.18", "vrrp", null, null));
+                aRules.add(RoutingRule.in ("vrrp " + nameAndAddress[0], iface.name, nameAndAddress[1], "224.0.0.18", "vrrp", null, null).ttl255());
+            }
+        }
+    }
+
+    private static List<String> virtualAddresses(TInterface aInterface) {
+        List<String> addresses = new ArrayList<>();
+        if(hasText(aInterface.vip)) {
+            addresses.add(aInterface.vip);
+        }
+        if(aInterface.vips != null) {
+            for (TVirtualIpAddress vip : aInterface.vips) {
+                addresses.add(vip.ip);
+            }
+        }
+        return addresses;
+    }
+
+    /**
+     * Network installation on a VLAN of the installation server (dnsmasq DHCP+TFTP, nginx): DHCP from
+     * 0.0.0.0 and from the network, TFTP through the conntrack helper - the data comes from another port
+     * of the server as RELATED - and HTTP from the link addresses (the host has no dummy0 yet).
+     */
+    private static void addInstall(List<RoutingRule> aRules, TInterface aInterface) {
+        String net = Ipv4.networkOf(aInterface);
+        String me = aInterface.ip;
+        String name = aInterface.name;
+        aRules.add(RoutingRule.in ("install dhcp", name, "0.0.0.0", "255.255.255.255", "udp", "68", "67"));
+        aRules.add(RoutingRule.in ("install dhcp", name, net, me, "udp", "68", "67"));
+        // REBINDING (RFC 2131 4.3.2): a client with an address asks by broadcast
+        aRules.add(RoutingRule.in ("install dhcp", name, net, "255.255.255.255", "udp", "68", "67"));
+        aRules.add(RoutingRule.out("install dhcp", name, me, "255.255.255.255", "udp", "67", "68"));
+        aRules.add(RoutingRule.out("install dhcp", name, me, net, "udp", "67", "68"));
+        aRules.add(RoutingRule.in ("install tftp", name, net, me, "udp", null, "69").helper("tftp").state("NEW,ESTABLISHED"));
+        aRules.add(RoutingRule.out("install tftp", name, me, net, "udp", null, null).state("RELATED,ESTABLISHED"));
+        aRules.add(RoutingRule.in ("install tftp", name, net, me, "udp", null, null).state("RELATED,ESTABLISHED"));
+        aRules.add(RoutingRule.in ("install http", name, net, me, "tcp", null, "80").state("NEW,RELATED,ESTABLISHED"));
+        aRules.add(RoutingRule.out("install http", name, me, net, "tcp", "80", null).state("RELATED,ESTABLISHED"));
+    }
+
+    /** The router's interfaces in the network of the first link (network A) of each routed host. */
+    private List<TInterface> findInstallInterfaces(THost aRouter) {
+        List<TInterface> interfaces = new ArrayList<>();
+        for (THost routed : findRoutedHostsOf(aRouter)) {
+            List<TInterface> links = linkInterfaces(routed);
+            TInterface mine = RoutingValidator.findInterfaceInNetwork(aRouter, links.get(0));
+            if(mine != null && !interfaces.contains(mine)) {
+                interfaces.add(mine);
+            }
+        }
+        Collections.sort(interfaces, new Comparator<TInterface>() {
+            @Override
+            public int compare(TInterface aLeft, TInterface aRight) {
+                return Long.compare(Ipv4.parse(aLeft.ip), Ipv4.parse(aRight.ip));
+            }
+        });
+        return interfaces;
+    }
+
+    private THost findSyncPeer(THost aHost) {
+        TInterface sync = RoutingValidator.findSync(aHost);
+        if(sync == null) {
+            return null;
+        }
+        for (THost other : theConfigDao.listHosts()) {
+            TInterface otherSync = other.name.equals(aHost.name) ? null : RoutingValidator.findSync(other);
+            if(otherSync != null && Ipv4.inInterfaceNetwork(otherSync.ip, sync)) {
+                return other;
+            }
+        }
+        return null;
     }
 
     private boolean hasSameVipAddress(THost aLeft, THost aRight, String aGateway) {
@@ -255,28 +690,39 @@ public class PacketServiceImpl implements IPacketService {
             }
 
             for (Access access : accessList) {
-                InputPacket packet = new InputPacket();
-
                 THost sourceHost = access.host;
 
-                packet.destination_port = serviceUrl.port;
-                if("skip".equals(serviceUrl.address)) {
-                    throw new ConfigurationException("Service " + serviceUrl.protocol + " has skip address at host " + aHostname
-                            + ". Check that default interface has no address 'skip' or "
-                            + " or specify ip address for the service."
-                    );
+                List<String> sourceAddresses = findRoutedSourceAddresses(sourceHost, targetHost, serviceUrl.address);
+                if(sourceAddresses == null) {
+                    sourceAddresses = Collections.singletonList(findAddress(serviceUrl.address, sourceHost));
                 }
 
-                packet.destination_address = serviceUrl.address;
-                packet.input_interface  = serviceInterface;
-                packet.app_protocol = hasText(serviceConfig.name) ? serviceUrl.protocol + ":" + serviceConfig.name : serviceUrl.protocol;
-                packet.protocol = theConfigDao.findProtocol(serviceUrl.protocol).protocol;
-                packet.source_address = findAddress(packet.destination_address, sourceHost);
-                packet.source_address_name = hasText(access.serviceName) ? sourceHost.name + ":" + access.serviceName : sourceHost.name;
-                packet.serviceDescription = serviceConfig.description;
-                packet.serviceJustification = serviceConfig.justification;
+                for (String sourceAddress : sourceAddresses) {
+                    InputPacket packet = new InputPacket();
 
-                ret.add(packet);
+                    packet.destination_port = serviceUrl.port;
+                    if("skip".equals(serviceUrl.address)) {
+                        throw new ConfigurationException("Service " + serviceUrl.protocol + " has skip address at host " + aHostname
+                                + ". Check that default interface has no address 'skip' or "
+                                + " or specify ip address for the service."
+                        );
+                    }
+
+                    packet.destination_address = serviceUrl.address;
+                    // a routed host receives on eth0 or eth1 whatever interface holds the address; a router
+                    // receives a routed host's packet over the VLAN of its zone, A or B - not on the interface
+                    // of the address
+                    packet.routed = targetHost.isRouted() || sourceHost.isRouted();
+                    packet.input_interface  = packet.routed ? null : serviceInterface;
+                    packet.app_protocol = hasText(serviceConfig.name) ? serviceUrl.protocol + ":" + serviceConfig.name : serviceUrl.protocol;
+                    packet.protocol = theConfigDao.findProtocol(serviceUrl.protocol).protocol;
+                    packet.source_address = sourceAddress;
+                    packet.source_address_name = hasText(access.serviceName) ? sourceHost.name + ":" + access.serviceName : sourceHost.name;
+                    packet.serviceDescription = serviceConfig.description;
+                    packet.serviceJustification = serviceConfig.justification;
+
+                    ret.add(packet);
+                }
             }
         }
 
@@ -408,7 +854,7 @@ public class PacketServiceImpl implements IPacketService {
 
     private HostInterface findConnectedInterface(TInterface aLeftInterface) {
         for (THost rightHost : theConfigDao.listHosts()) {
-            if(hasIpaddress(rightHost.gw, aLeftInterface)) {
+            if(rightHost.gw != null && hasIpaddress(rightHost.gw, aLeftInterface)) {
                 for (TInterface rightInterface : rightHost.interfaces) {
                     if(Networks.isInNetwork(aLeftInterface, rightInterface)) {
                         return new HostInterface(rightHost, rightInterface);
@@ -503,23 +949,28 @@ public class PacketServiceImpl implements IPacketService {
                     THost sourceHost = access.host;
 
                     if(aHostname.equals(sourceHost.name)) {
-                        OutputPacket packet = new OutputPacket();
-
                         UrlInfo serviceUrl = UrlInfo.parse(serviceConfig.url, destinationHost.getDefaultIp(), theConfigDao);
 
-                        packet.app_protocol = serviceUrl.protocol;
-                        packet.destination_address = serviceUrl.address;
-                        packet.destination_address_name = destinationHost.name;
-                        packet.protocol = theConfigDao.findProtocol(serviceUrl.protocol).protocol;
-                        packet.destination_port = serviceUrl.port;
-                        packet.serviceDescription = serviceConfig.description;
-                        packet.serviceJustification = serviceConfig.justification;
-                        packet.serviceName = serviceConfig.name;
+                        List<String> sourceAddresses = findRoutedSourceAddresses(sourceHost, destinationHost, serviceUrl.address);
+                        for (String sourceAddress : sourceAddresses != null ? sourceAddresses : Collections.<String>singletonList(null)) {
+                            OutputPacket packet = new OutputPacket();
+                            packet.routed = sourceAddress != null;
+                            packet.source_address = sourceAddress;
 
-                        packet.source_service = access.serviceName;
-                        packet.destination_service = serviceConfig.name;
+                            packet.app_protocol = serviceUrl.protocol;
+                            packet.destination_address = serviceUrl.address;
+                            packet.destination_address_name = destinationHost.name;
+                            packet.protocol = theConfigDao.findProtocol(serviceUrl.protocol).protocol;
+                            packet.destination_port = serviceUrl.port;
+                            packet.serviceDescription = serviceConfig.description;
+                            packet.serviceJustification = serviceConfig.justification;
+                            packet.serviceName = serviceConfig.name;
 
-                        ret.add(packet);
+                            packet.source_service = access.serviceName;
+                            packet.destination_service = serviceConfig.name;
+
+                            ret.add(packet);
+                        }
                     }
                 }
             }

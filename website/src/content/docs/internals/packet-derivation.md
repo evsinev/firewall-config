@@ -196,6 +196,42 @@ services:
 
 One declaration, five files.
 
+## Routed (BGP) hosts
+
+A host with `routers:` instead of `gw:` ([BGP-routed hosts](/firewall-config/configuration/bgp-routing/))
+takes a separate branch everywhere it is involved. Nothing below runs for a description without
+`routers:`.
+
+**Who routes for whom.** A router's FORWARD destinations are the hosts that list it in `routers:`, in
+addition to `findHostByGw`. A routed host reaches everything through its own routers only.
+
+**Which flows cross a router.** `filterRoutedHosts` replaces the six filters:
+
+| Suppressed | Because |
+|---|---|
+| source or destination is this router, source == destination | OUTPUT/INPUT, or no traffic |
+| a routed side does not list this router | it never sends through it |
+| the source is a router of the routed destination | adjacent over the shared link network - unless it lost that link and goes through its pair: then the pair forwards it from the sync address, `-i <sync>` only, to the service address only |
+| both are routed and share a link network | neighbours in a zone, static routes and BFD between them |
+
+**Interfaces.** A routed side has none - the packet may come over network A, B or the sync link. An
+external side keeps its: out of the WAN interface, in over its `vmac` (the VIP lives there). A DNAT
+rule of a routed packet matches `-i <vmac>`, and its FORWARD rule `--ctorigdst <published address>`,
+so only what was sent to the published address reaches the host.
+
+**Addresses.** A routed host's INPUT and reply OUTPUT carry `-d`/`-s` of the service address. The
+source a host sends from is chosen as the kernel would: the link address for a destination in a link
+network (a connected route), the service address otherwise (`krt_prefsrc`). A router sending to a
+routed host's service address may use its address in network A or B of the destination, or its sync
+address - each becomes its own rule instead of the single `findAddress` guess.
+
+**Routing sessions.** `getRoutingRules` derives BGP (the host connects, the router is passive), BFD,
+iBGP and conntrackd over the sync link, VRRP of the router pair and the installation rules;
+`getSourceFilters` the anti-spoofing chains. Every rule is pinned to an interface, both `/32`, both
+ports and the direction; BGP and BFD go through `CT --notrack` and are accepted as `UNTRACKED`, with
+`--ttl-eq 255` on the way in. Ports and TTL were measured on BIRD 3.4.1: BGP and BFD send from the
+ephemeral range `32768:60999` (BFD does not follow the 49152-65535 of RFC 5881), conntrackd uses TTL 64.
+
 ## Next
 
 - [Limitations](/firewall-config/internals/limitations/) — where this leaks.

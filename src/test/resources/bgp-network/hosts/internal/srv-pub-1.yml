@@ -1,0 +1,27 @@
+description:   Public web
+justification: Fixture server in zone 1
+routers: [pfw-1, pfw-2]
+
+interfaces:
+
+- name:    dummy0
+  ip:      10.116.1.21
+  netmask: 32
+  role:    service
+
+- name: eth0
+  ip:   10.117.1.21
+
+- name: eth1
+  ip:   10.118.1.21
+
+- name: ipmi
+  ip:   skip
+
+services_links: ssh
+
+services:
+- url:    https
+  name:   web-app
+  nat:    https://vip.bgp.example
+  access: [internet]

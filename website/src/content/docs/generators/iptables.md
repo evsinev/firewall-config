@@ -129,6 +129,10 @@ Two things worth building into that pipeline:
 
 - **Validate before applying.** `iptables-restore --test` catches a broken `customRules` line before
   it locks you out.
+- **Reload, never restart.** The rules are stateful. `systemctl reload iptables` (iptables-services)
+  is the same `iptables-restore`; `restart` stops the service first - flushes the rules, sets the
+  policies to `ACCEPT` and unloads the conntrack modules - and every established connection, NAT
+  through a VIP included, is lost.
 - **Review the diff.** Because the generator is deterministic, a description change produces a
   minimal, readable diff of the rule set. That diff is the best review artifact the tool offers.
 
@@ -147,6 +151,23 @@ state to clean up — but also no preservation of anything added by hand on the 
 | `Protocol X not found in protocols.yml` | Unknown protocol name in `url:` or `nat:`. |
 | `Service … has skip address at host …` | The service's bind address resolved to a `skip` interface. |
 | `There no any additional virtual interface with ip address …` | A `vip` with no VRRP peer. |
+
+## Audit mode
+
+```sh
+java -Dfirewall.audit=true -jar firewall-config.jar . group-internal gen-audit
+```
+
+The same rule set, but nothing is dropped: every `DROP` and `REJECT` - the template's own, blocked
+addresses, anti-spoofing chains, `customRules` in either spelling (`-j`/`--jump`) - becomes
+`-j LOG --log-prefix "would-drop <chain>: "`, and every chain policy is `ACCEPT`. Deploy it first,
+read the log for a while, then deploy the real rules: a forgotten flow shows up as a log line
+instead of an outage. Policies stay `ACCEPT`, so audit mode protects nothing by itself.
+
+Audit mode is transparent for filtering, **not for NAT**: SNAT and DNAT are only what the description
+declares. A host that used to reach the internet through a blanket SNAT and has no declared flow loses
+that access as soon as the generated rules - audited or not - replace the old ones. Check the declared
+outgoing flows before the first deployment, or keep a temporary blanket SNAT in `customRules`.
 
 ## Next
 

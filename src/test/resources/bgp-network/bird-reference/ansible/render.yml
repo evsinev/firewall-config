@@ -1,0 +1,10 @@
+# Эталон паритета: нынешний bird.conf.j2 из ansible-spb-1 на обезличенном инвентаре.
+#   ANSIBLE_SPB_1=~/svn/ansible-spb-1 ansible-playbook -i inventory.yml render.yml
+# Шаблон зашивает адреса сервисов 10.16.* — после рендера они переводятся в 10.116.* (render.sh).
+- hosts: all
+  gather_facts: false
+  tasks:
+    - ansible.builtin.template:
+        src: "{{ lookup('env', 'ANSIBLE_SPB_1') }}/roles/bird/templates/bird.conf.j2"
+        dest: "{{ playbook_dir }}/../{{ inventory_hostname }}.conf"
+        mode: "0644"

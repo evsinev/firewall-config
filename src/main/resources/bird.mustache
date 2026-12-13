@@ -1,0 +1,192 @@
+{{=<% %>=}}# {{ ansible_managed }}
+# BIRD 3 на <%& hostname %>. Дизайн — wiki nm-spb-1 network, «Маршрутизация внутри стойки».
+# В файле ключи BGP и BFD (выведены из ROUTING_MASTER_KEY): не копировать, не показывать.
+{#- Сгенерировано firewall-config (MainBird). Ключ = sha256(мастер-ключ | метка): BGP TCP MD5 — 40 символов, BFD SHA1 — 20 -#}
+{%- macro key(label, len) -%}{{ ((routing_master_key ~ '|' ~ label) | hash('sha256'))[:len] }}{%- endmacro %}
+
+log syslog all;
+router id <%& routerId %>;
+
+protocol device {
+  scan time 10;
+}
+
+# BFD: сессии заказывают BGP (у каждой свои параметры и ключ, bfd { … }) и static (параметры и ключ —
+# по интерфейсу ниже: у static в BIRD 3 своих параметров BFD нет)
+protocol bfd {
+<%#bfdInterfaces%>
+  # соседи по зоне <%& zone %> в сети <%& net %>: ключ один на сеть зоны
+  interface "<%& iface %>" { <%& bfdTimers %> password "{{ key('<%& key %>', 20) }}"; };
+<%/bfdInterfaces%>
+}
+
+<%#router%>
+# Внутренние сети: серверам — всегда. В ядре они unreachable отдельно (служба unreachable-routes).
+protocol static internal_nets {
+  ipv4;
+<%#internalNets%>
+  route <%& . %> unreachable;
+<%/internalNets%>
+}
+
+# Default серверам — только пока этот firewall MASTER VRRP (VIP <%& vip %> здесь).
+# Включают только /etc/keepalived/notify.sh и vrrp-sync.sh; после старта BIRD выключен.
+protocol static default_out {
+  disabled yes;
+  ipv4;
+  route 0.0.0.0/0 via <%& gateway %>;
+}
+
+# Серверам: внутренние сети и default — только из этих двух протоколов, не любой /0 из таблицы
+filter to_servers {
+  if proto = "internal_nets" then accept;
+  if proto = "default_out" && net = 0.0.0.0/0 then accept;
+  # /32 серверов, выученные напрямую от сервера, не через pfw_peer: без своей связи с зоной этот pfw её
+  # не отдаёт, и путь между зонами в обе стороны идёт через соседа (асимметрии нет)
+  if source = RTS_BGP && net ~ [ <%& serviceHosts %> ] && proto != "pfw_peer" then accept;
+  reject;
+}
+
+template bgp srv {
+  local as <%& asRouters %>;
+  graceful restart off;
+  # после разрыва (пропал линк, BFD) — новая попытка через 1 с, при повторных разрывах — растёт до 60 с
+  # (по умолчанию 60–300 с: на стенде после возврата линка BGP ждал почти минуту; 5 с давали 8,6 с без default при рестарте BIRD на MASTER)
+  error wait time <%& errorWaitTime %>;
+  direct;
+  ttl security on;
+  authentication md5;
+  # соединение открывает сервер: firewall только принимает (правила iptables — только вход на :179)
+  passive on;
+  ipv4 {
+    export filter to_servers;
+    receive limit 16 action block;
+  };
+}
+
+<%#sessions%>
+protocol bgp <%& protocol %> from srv {
+  description "<%& hostname %>, сеть <%& net %>";
+  local <%& local %> as <%& asRouters %>;
+  neighbor <%& neighbor %> as <%& asHosts %>;
+  interface "<%& iface %>";
+  password "{{ key('<%& bgpKey %>', 40) }}";
+  bfd { <%& bfdTimers %> password "{{ key('<%& bfdKey %>', 20) }}"; };
+  ipv4 {
+    # от сервера — только его dummy0
+    import where net = <%& service %>/32;
+  };
+}
+
+<%/sessions%>
+<%#peer%>
+# iBGP с <%& name %> по прямому линку: обмениваемся /32 серверов (next hop self), больше ничем
+protocol bgp pfw_peer {
+  description "iBGP с <%& name %>";
+  local <%& local %> as <%& asRouters %>;
+  neighbor <%& neighbor %> as <%& asRouters %>;
+  graceful restart off;
+  # после разрыва (пропал линк, BFD) — новая попытка через 1 с, при повторных разрывах — растёт до 60 с
+  # (по умолчанию 60–300 с: на стенде после возврата линка BGP ждал почти минуту; 5 с давали 8,6 с без default при рестарте BIRD на MASTER)
+  error wait time <%& errorWaitTime %>;
+  direct;
+  interface "<%& iface %>";
+  ttl security on;
+  authentication md5;
+  password "{{ key('bgp-ibgp', 40) }}";
+  bfd { <%& bfdTimers %> password "{{ key('bfd-ibgp', 20) }}"; };
+  ipv4 {
+    next hop self;
+    import where net ~ [ <%& serviceHosts %> ];
+    export where source = RTS_BGP && net ~ [ <%& serviceHosts %> ];
+    receive limit 256 action block;
+  };
+}
+<%/peer%>
+
+# В ядро — только /32 серверов из BGP (свои и через соседа). Без persist; graceful restart выключен и в BGP.
+protocol kernel {
+  ipv4 {
+    import none;
+    export where source = RTS_BGP && net ~ [ <%& serviceHosts %> ];
+  };
+}
+<%/router%>
+<%#server%>
+# Свой адрес сервиса — единственное, что сервер отдаёт по BGP
+protocol direct dummy0 {
+  ipv4;
+  interface "dummy0";
+}
+<%#hasZoneNeighbours%>
+
+# Соседи по зоне <%& zone %> — напрямую, мимо pfw: A — основной, B — резерв; маршрут живёт, пока жива BFD
+<%#zoneStatics%>
+protocol static zone_<%& id %> {
+  ipv4 { preference <%& preference %>; };
+  check link;
+<%#routes%>
+  route <%& service %>/32 via <%& via %> bfd;   # <%& hostname %>
+<%/routes%>
+}
+<%/zoneStatics%>
+<%/hasZoneNeighbours%>
+
+# От pfw — внутренние сети, default (отдаёт только MASTER VRRP) и /32 серверов других зон, которые pfw
+# выучил напрямую от сервера. Предпочтение: pfw-1 над pfw-2 (держимся одного firewall), сеть A над B.
+template bgp fw {
+  local as <%& asHosts %>;
+  graceful restart off;
+  # после разрыва (пропал линк, BFD) — новая попытка через 1 с, при повторных разрывах — растёт до 60 с
+  # (по умолчанию 60–300 с: на стенде после возврата линка BGP ждал почти минуту; 5 с давали 8,6 с без default при рестарте BIRD на MASTER)
+  error wait time <%& errorWaitTime %>;
+  direct;
+  ttl security on;
+  authentication md5;
+  password "{{ key('bgp-srv|<%& hostname %>', 40) }}";
+  bfd { <%& bfdTimers %> password "{{ key('bfd-srv|<%& hostname %>', 20) }}"; };
+  # /32 сервера другой зоны приходит с путём <%& asRouters %> <%& asHosts %> — свой AS у всех серверов общий
+  allow local as 1;
+  ipv4 {
+    export where proto = "dummy0" && net = <%& dummy %>/32;
+    receive limit <%& receiveLimit %> action block;
+  };
+}
+<%#fwSessions%>
+
+protocol bgp <%& protocol %> from fw {
+  description "<%& router %>, сеть <%& net %>";
+  local <%& local %> as <%& asHosts %>;
+  neighbor <%& neighbor %> as <%& asRouters %>;
+  interface "<%& iface %>";
+  ipv4 {
+    import filter {
+      if net ~ [ <%& importNets %> ] then {
+        preference = <%& preference %>;
+        accept;
+      }
+      # /32 сервера другой зоны — только с путём <%& asRouters %> <%& asHosts %>; своя зона — только напрямую (static + BFD)
+      if net ~ [ <%& serviceHosts %> ] && !(net ~ [ <%& ownZoneHosts %> ]) && bgp_path.len = 2 && bgp_path.first = <%& asRouters %> && bgp_path.last = <%& asHosts %> then {
+        preference = <%& preference %>;
+        accept;
+      }
+      reject;
+    };
+  };
+}
+<%/fwSessions%>
+
+# В ядро — маршруты от pfw и к соседям по зоне, источник исходящих — свой dummy0. Без persist.
+protocol kernel {
+  ipv4 {
+    import none;
+    export filter {
+      if source ~ [ RTS_BGP, RTS_STATIC ] then {
+        krt_prefsrc = <%& dummy %>;
+        accept;
+      }
+      reject;
+    };
+  };
+}
+<%/server%>

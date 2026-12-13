@@ -1,0 +1,31 @@
+description:   Processing 1
+justification: Fixture server in zone 20
+routers: [pfw-1, pfw-2]
+
+interfaces:
+
+- name:    dummy0
+  ip:      10.116.20.21
+  netmask: 32
+  role:    service
+
+- name: eth0
+  ip:   10.117.20.21
+
+- name: eth1
+  ip:   10.118.20.21
+
+- name: ipmi
+  ip:   skip
+
+services_links: ssh
+
+services:
+- url:    http 8020
+  name:   proc
+  access: [srv-ui-*, srv-pro-*]
+
+# ProxyJump ansible: pfw-1 -> link address of the server (connected network, not the service address)
+- url:    ssh://10.117.20.21
+  name:   ssh-link
+  access: [pfw-1]

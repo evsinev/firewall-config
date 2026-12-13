@@ -21,7 +21,8 @@ com.payneteasy.firewall.dao.model.THost
 
 | Field | Type | Default | Required | Notes |
 |---|---|---|---|---|
-| `gw` | address | — | **yes** | Default gateway; also defines which host routes for this one. May point at an undescribed router. |
+| `gw` | address or VIP name | — | **yes**, unless `routers` | Default gateway; also defines which host routes for this one. May point at an undescribed router. A name is resolved through `dns:` and `vips` `names` (an overlay can move the VIP without copying the host). |
+| `routers` | list of host names | — | instead of `gw` | The host gets its routes by BGP from these routers - see [BGP-routed hosts](/firewall-config/configuration/bgp-routing/). Needs `routing.yml` and exactly one interface with `role: service`. |
 | `interfaces` | list of [Interface](#interface) | — | **yes** | Order matters: the first with a real address is the default address. |
 | `description` | string | — | recommended | Shown in wiki pages and audit tables. |
 | `justification` | string | — | recommended | Becomes the "Business goal" section of the wiki page. |
@@ -41,7 +42,9 @@ file.
 |---|---|---|---|
 | `name` | string | — | Kernel interface name; used verbatim as `-i` / `-o`. |
 | `ip` | address or `skip` | — | `skip` = exists at L2, no address. |
-| `netmask` | `16` | `24` | **Only absent and `16` are supported**; any other value throws `Netmask not supported yet: …`. |
+| `netmask` | prefix length | `24` | Any prefix for the rules and the BGP model (`32` for `dummy0`, `30` for a sync link, `29` for a WAN). Only `MainUbuntuBaseSetup` converts it to a long mask, and supports only absent and `16` there. |
+| `role` | `service` or `sync` | — | `service`: the service address of a routed host (`dummy0`, `netmask: 32`), its default address. `sync`: the direct link between two routers. |
+| `vmac` | interface name | — | The macvlan keepalived creates with `use_vmac` (`vrrp.17`): packets to this interface's VIPs arrive on it. Only with `vip`/`vips`. |
 | `dns` | string | — | Space-separated DNS names for this address. |
 | `vip` | address | — | One VRRP virtual address. Must have exactly one peer elsewhere. |
 | `vips` | list of [VirtualIpAddress](#virtualipaddress) | — | Several virtual addresses, each with names. |
@@ -110,6 +113,27 @@ protocols:
 | `program` | string | recommended | The listening daemon. |
 | `description` | string | recommended | Inherited by services. |
 | `justification` | string | recommended | Inherited by services. |
+
+## `routing.yml`
+
+Only in a description with [BGP-routed hosts](/firewall-config/configuration/bgp-routing/); required as soon
+as one host has `routers:`.
+
+| Field | Type | Notes |
+|---|---|---|
+| `as_routers`, `as_hosts` | number | AS of the routers (iBGP between them) and of every routed host. |
+| `internal_nets` | list of networks | Given to every routed host; dropped as a source on the WAN. |
+| `service_net` | network | Where the service addresses live; every `role: service` address must be in it. |
+| `install_server` | host | The router serving network installation on network A of every zone; optional. |
+| `bfd_interval`, `bfd_multiplier` | `100 ms`, number | Every BFD session. |
+| `error_wait_time` | `1, 60` | BGP retry after a failure. |
+| `preferences` | map router → list | Preference a routed host gives each router, one value per link (A, B). |
+
+## `overlays/<name>/`
+
+Files with the same relative path as files of the description replace them when the overlay is
+selected (`-Dfirewall.overlay=<name>` or `--overlay <name>`). Only `hosts/**.yml` and `routing.yml`;
+an overlaid host must keep the interface names of its base file.
 
 ## `networks.yml`
 

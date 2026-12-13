@@ -10,9 +10,15 @@ written for run on it — but every item here has surprised somebody.
 
 ## Configuration model
 
-### Only `/24` and `/16` netmasks
+### Only `/24` and `/16` netmasks - outside the routed model
 
-`netmask:` accepts nothing except absent (meaning `/24`) and the literal `16`. Anything else throws:
+For descriptions with static gateways, and for `MainUbuntuBaseSetup`, the network of an address is
+still its `/24`. A [routed (BGP) description](/firewall-config/configuration/bgp-routing/) is different:
+its rules and BIRD use the exact prefix of every interface (`/32` for `dummy0`, `/30` for a sync link,
+`/29` for a WAN), and link networks that overlap without being equal are rejected at load time.
+
+Where the old rule applies, `netmask:` is converted to a long mask only for `MainUbuntuBaseSetup`, and
+there it accepts nothing except absent (meaning `/24`) and the literal `16`. Anything else throws:
 
 ```
 Netmask not supported yet: 25. Please add support to TInterface.getLongNetmask() method
@@ -186,6 +192,31 @@ prefix they never read. Pass `current`.
   deliberate change requires regenerating those files and reviewing the diff — see the *Verify a
   change* section of `CLAUDE.md`. Bind zone files are compared by record lines only, because their
   headers carry a timestamp, the local hostname and `user.name`.
+
+## BGP-routed descriptions
+
+- **The generator is not the whole router.** It writes iptables and BIRD; ansible keeps the rest, and the
+  scheme does not work without it: `dummy0` with the service address, `rp_filter` loose on the links,
+  the permanent `unreachable` routes (the internal `/16` on the routers, the own zone `/24` on the hosts),
+  keepalived - it enables `default_out`, which starts disabled - conntrackd, the `nf_conntrack_tftp`
+  module on the installation server, and **IPv6**: the generated rules are IPv4 only, close `ip6tables`
+  separately.
+
+- **A zone is trusted.** Anti-spoofing on the routers separates zones, not the hosts of one zone: a
+  host can send with the service address of its neighbour, and the routers cannot tell. Binding
+  addresses to switch ports is outside the generator.
+- **The zone is the third octet of the service address.** It names the BFD key of the zone and the
+  neighbours in the BIRD configuration; a numbering that breaks this rule needs a code change.
+- **VRRP rules only for routers of routed hosts.** MSK-style descriptions keep declaring VRRP as
+  `vrrp://` services; the pairs are still not printed for them.
+- **A router through its pair reaches service addresses only.** iBGP carries the `/32` of the service
+  addresses, nothing else, so no FORWARD is derived for a link address through the pair.
+- **The host "internet" (`0.0.0.0/0`) on a routed host** is accepted from any source on the host
+  itself, as on any host; the boundary is the router's FORWARD, which is pinned to the WAN.
+- **VIPs announced by servers** (`servers.<name>.vips` of the old ansible template) are not modelled:
+  a virtual address without a VRRP pair is a configuration error.
+- **The wiki cache is shared by overlays.** `pages_history.yml` belongs to the base description; MainWiki
+  run with an overlay skips pages whose hash it already published for another environment.
 
 ## Next
 

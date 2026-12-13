@@ -1,0 +1,12 @@
+description:   Internet
+justification: Sources and destinations outside
+gw: vip.bgp.example
+
+interfaces:
+- name: eth0
+  ip:   0.0.0.0/0
+
+services:
+- url:    https
+  nat:    https://vip.bgp.example
+  access: [srv-out-*]

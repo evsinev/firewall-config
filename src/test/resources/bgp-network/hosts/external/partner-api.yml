@@ -1,0 +1,13 @@
+description:   Partner API
+justification: Outgoing requests of the processing
+gw: vip.bgp.example
+
+interfaces:
+- name: eth0
+  ip:   198.51.100.20
+
+services:
+- url:    https 8500
+  name:   partner-api
+  nat:    https://vip.bgp.example
+  access: [srv-pro-*]

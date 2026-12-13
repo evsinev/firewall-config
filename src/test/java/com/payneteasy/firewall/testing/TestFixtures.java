@@ -124,6 +124,47 @@ public class TestFixtures {
         }
     }
 
+    /** The anonymized SPB-1-shaped fixture with routed (BGP) hosts, src/test/resources/bgp-network. */
+    public static File bgpNetworkDir() {
+        return resource("/bgp-network");
+    }
+
+    /**
+     * A writable copy of bgp-network - hosts, overlays and the top-level yml files, without the bird
+     * reference - for a test that breaks one file to hit one validation rule.
+     */
+    public static void copyBgpNetwork(File aTo) {
+        File from = bgpNetworkDir();
+        copyDir(new File(from, "hosts"), new File(aTo, "hosts"));
+        File overlays = new File(from, "overlays");
+        if (overlays.isDirectory()) {
+            copyDir(overlays, new File(aTo, "overlays"));
+        }
+        for (File file : from.listFiles()) {
+            if (file.isFile() && file.getName().endsWith(".yml")) {
+                try {
+                    Files.copy(file.toPath(), new File(aTo, file.getName()).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException e) {
+                    throw new UncheckedIOException("Could not copy " + file, e);
+                }
+            }
+        }
+    }
+
+    /** Replaces exactly one occurrence of aOld in the file, failing loudly if it is not there once. */
+    public static void replaceOnce(File aFile, String aOld, String aNew) {
+        String text = readFile(aFile);
+        int first = text.indexOf(aOld);
+        if (first < 0 || text.indexOf(aOld, first + 1) >= 0) {
+            throw new IllegalStateException("Expected exactly one '" + aOld + "' in " + aFile);
+        }
+        try {
+            Files.write(aFile.toPath(), text.replace(aOld, aNew).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not write " + aFile, e);
+        }
+    }
+
     /** Recursive copy, so a test can hand a generator a config dir it may write into. */
     public static void copyDir(File aFrom, File aTo) {
         Path from = aFrom.toPath();

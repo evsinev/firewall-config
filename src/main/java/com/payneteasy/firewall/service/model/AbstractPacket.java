@@ -15,6 +15,16 @@ public abstract class AbstractPacket {
     public String serviceDescription;
     public String serviceJustification;
 
+    /**
+     * A side of the flow is a routed (BGP) host: the rule is written by addresses, without -i/-o - the
+     * packet may arrive over network A, network B or the sync link (iptables.vm, routed branches).
+     */
+    public boolean routed;
+
+    public boolean getRouted() {
+        return routed;
+    }
+
     public String getSource_service() {
         return source_service != null
                 ? source_service

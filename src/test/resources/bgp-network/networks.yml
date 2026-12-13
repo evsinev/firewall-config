@@ -1,0 +1,16 @@
+networks: {
+  203.0.113.0   : internet,
+  10.117.0.0    : sync,
+  10.116.1.0    : dmz-public-service,
+  10.117.1.0    : dmz-public-a,
+  10.118.1.0    : dmz-public-b,
+  10.116.2.0    : dmz-out-service,
+  10.117.2.0    : dmz-out-a,
+  10.118.2.0    : dmz-out-b,
+  10.116.3.0    : dmz-ui-service,
+  10.117.3.0    : dmz-ui-a,
+  10.118.3.0    : dmz-ui-b,
+  10.116.20.0   : int-proc-service,
+  10.117.20.0   : int-proc-a,
+  10.118.20.0   : int-proc-b,
+}
