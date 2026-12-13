@@ -9,6 +9,8 @@ import com.payneteasy.firewall.dao.ConfigDaoYaml;
 import com.payneteasy.firewall.dao.IConfigDao;
 import com.payneteasy.firewall.dao.model.THost;
 import com.payneteasy.firewall.dao.model.TInterface;
+import com.payneteasy.firewall.dao.model.TRouting;
+import com.payneteasy.firewall.util.Ipv4;
 import picocli.CommandLine;
 
 import java.io.*;
@@ -63,7 +65,7 @@ public class MainBird implements Callable<Integer> {
         }
 
         try (Writer writer = new OutputStreamWriter(new FileOutputStream(new File(out, "topology.json")), StandardCharsets.UTF_8)) {
-            new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(topology(hosts), writer);
+            new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(topology(hosts, configDao.getRouting()), writer);
             writer.write("\n");
         }
         return 0;
@@ -73,11 +75,12 @@ public class MainBird implements Callable<Integer> {
      * Everything the description says about the routed hosts that ansible-spb-1 also knows (oob.yml):
      * name, zone, service address, links, routers. ansible stops when the two disagree.
      */
-    private static List<Map<String, Object>> topology(List<THost> aHosts) {
+    private static List<Map<String, Object>> topology(List<THost> aHosts, TRouting aRouting) {
         List<Map<String, Object>> hosts = new ArrayList<>();
         for (THost host : aHosts) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("name", host.name);
+            entry.put("as", host.isRouted() ? aRouting.as_hosts : aRouting.as_routers);
             if (host.isRouted()) {
                 entry.put("zone", BirdConfigService.zoneOf(host));
                 entry.put("service", host.getDefaultIp());
@@ -97,11 +100,12 @@ public class MainBird implements Callable<Integer> {
                     }
                 }
             }
-            List<Map<String, String>> links = new ArrayList<>();
+            List<Map<String, Object>> links = new ArrayList<>();
             for (TInterface link : BirdConfigService.links(host)) {
-                Map<String, String> l = new LinkedHashMap<>();
+                Map<String, Object> l = new LinkedHashMap<>();
                 l.put("interface", link.name);
                 l.put("address", link.ip);
+                l.put("prefix", Ipv4.prefixLength(link));
                 links.add(l);
             }
             entry.put("links", links);
