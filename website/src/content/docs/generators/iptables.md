@@ -129,6 +129,10 @@ Two things worth building into that pipeline:
 
 - **Validate before applying.** `iptables-restore --test` catches a broken `customRules` line before
   it locks you out.
+- **Reload, never restart.** The rules are stateful. `systemctl reload iptables` (iptables-services)
+  is the same `iptables-restore`; `restart` stops the service first - flushes the rules, sets the
+  policies to `ACCEPT` and unloads the conntrack modules - and every established connection, NAT
+  through a VIP included, is lost.
 - **Review the diff.** Because the generator is deterministic, a description change produces a
   minimal, readable diff of the rule set. That diff is the best review artifact the tool offers.
 
