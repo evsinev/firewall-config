@@ -65,19 +65,21 @@
 
         <!-- velocity-engine-core, not velocity: 1.7 is CVE-2020-13936 and drags in
              commons-collections 3.2.1. The 2.x property names and the hyphens in
-             $blocked-ip-addresses are handled in util/VelocityBuilder. -->
+             $blocked-ip-addresses are handled in util/VelocityBuilder.
+             2.5: CVE-2026-136121 (SecureUberspector gaps, through 2.4.1). -->
         <dependency>
             <groupId>org.apache.velocity</groupId>
             <artifactId>velocity-engine-core</artifactId>
-            <version>2.4.1</version>
+            <version>2.5</version>
         </dependency>
 
         <!-- velocity-engine-core logs through slf4j-api; without a provider every
-             generator prints a "Failed to load StaticLoggerBinder" banner to stderr. -->
+             generator prints a "No SLF4J providers were found" banner to stderr.
+             Keep it on the slf4j-api line velocity brings (2.0.x since velocity 2.5). -->
         <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-nop</artifactId>
-            <version>1.7.36</version>
+            <version>2.0.20</version>
         </dependency>
 
         <!-- -jre, not -android: both are Java 8 compatible, -jre is the normal flavour -->
@@ -101,8 +103,8 @@
             <version>0.9.14</version>
         </dependency>
 
-        <!-- direct dependency on purpose: it overrides the older 3.17.0 that
-             velocity-engine-core brings in -->
+        <!-- direct dependency on purpose: critsoft uses it, and it must stay at or
+             above the version velocity-engine-core brings in (3.20.0 in velocity 2.5) -->
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
